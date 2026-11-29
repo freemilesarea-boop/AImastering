@@ -42,6 +42,7 @@ import AlbumPanel from '../components/AlbumPanel.js';
 import { LouiAlbumPresetBar } from '../components/product/LouiAlbumPresetBar.js';
 import { loadSongSettings } from '../audio/session/song-settings.js';
 import { renderSong } from '../audio/session/render-song.js';
+import { parameterModuleName } from '../audio/modules/loui-module-suite.js';
 import { loui, louiAlpha } from '../theme/loui-home.js';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -703,6 +704,25 @@ function QueueRow({
               : item.studioSavedAt !== undefined ? '스튜디오 ✓' : '스튜디오'}
           </button>
         )}
+        {/* The toast at the end of the batch is gone in 3.5 s and the
+            question comes back later — "why does track 3 sound different?"
+            So the row keeps the answer.  It appears only when there IS one:
+            a song the album preset reached completely has nothing to say. */}
+        {item.status === 'done' && (item.layered?.kept.length ?? 0) > 0 && (
+          <span
+            className="no-drag shrink-0 text-[11px] font-medium rounded-md px-2 py-1"
+            style={{
+              color: loui.warningAmber,
+              border: `1px solid ${loui.warningAmber}55`,
+              background: `${loui.warningAmber}14`,
+            }}
+            title={`이 곡은 아래 모듈에서 앨범 프리셋 대신 곡 자신의 설정을 썼습니다.\n`
+              + `${(item.layered?.kept ?? []).map(parameterModuleName).join(', ')}\n\n`
+              + '모듈의 파라미터가 하나라도 기본값과 다르면 그 모듈은 곡이 차지한 것으로 보고, '
+              + '앨범 프리셋은 그 모듈을 건너뜁니다. 앨범 프리셋을 따르게 하려면 '
+              + '스튜디오에서 해당 모듈을 기본값으로 되돌리세요.'}
+          >앨범 {item.layered?.kept.length}개 미적용</span>
+        )}
         {(item.status === 'pending' || item.status === 'error') && (
           <button
             onClick={(e) => { e.stopPropagation(); onRemove(item.id); }}
@@ -1113,6 +1133,10 @@ export default function HomePage() {
           // So the row can say the saved settings actually reached the
           // render, which is the only way a user can tell.
           renderedPath: rendered.path,
+          // And the same for the album preset: which of its modules this
+          // song took, and which it kept its own.  Only the studio path
+          // layers anything, so `layered` is absent on the classic one.
+          ...(rendered.layered ? { layered: rendered.layered } : {}),
         });
 
       } catch (err) {
@@ -1126,8 +1150,18 @@ export default function HomePage() {
     }
 
     setIsBatchRunning(false);
-    const doneCount = useAudioStore.getState().queue.filter((i) => i.status === 'done').length;
-    if (doneCount > 0) notify(`${doneCount}곡 마스터링 완료`, 'success');
+    const finished = useAudioStore.getState().queue.filter((i) => i.status === 'done');
+    if (finished.length > 0) notify(`${finished.length}곡 마스터링 완료`, 'success');
+    // An album preset is chosen to make one record out of several songs, so
+    // the songs it could NOT reach are the thing worth saying at the end —
+    // and the end is where the user is looking.  One line each, in the same
+    // turn, which is one toast.
+    for (const row of finished) {
+      const kept = row.layered?.kept ?? [];
+      if (kept.length === 0) continue;
+      notify(`${row.fileName} — 앨범 프리셋 미적용: ${kept.map(parameterModuleName).join(', ')}`,
+        'warning');
+    }
   }, [queue, isBatchRunning, options, albumPresetId, updateQueueItem, setIsBatchRunning, notify]);
 
   // Whether the album panel is open.  Local rather than in the store: it is a

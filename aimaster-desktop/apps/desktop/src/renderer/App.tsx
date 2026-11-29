@@ -30,6 +30,7 @@ import { useDawShortcuts } from './shortcuts/useDawShortcuts.js';
 import DawWorkspaceChrome, { useBottomZoneHeight } from './components/daw/DawWorkspaceChrome.js';
 import { isEmptyPlan, planDrop } from './daw/model/drop-target.js';
 import { describeImport, importIntoSession } from './daw/edit/session-import.js';
+import { fileNameOf } from './daw/io/interchange.js';
 import { useDawStore } from './stores/dawStore.js';
 import { useMidiEditorStore } from './stores/midiEditorStore.js';
 
@@ -304,6 +305,12 @@ function GlobalDropOverlay() {
         void importIntoSession(plan.audio, plan.midi, useDawStore.getState().playheadSec)
           .then((report) => {
             state.notify(describeImport(report), report.failed.length ? 'warning' : 'success');
+            // The names, not only the count.  The report has carried them
+            // all along and the summary could only fit a number; a toast
+            // now holds the lines a turn raises, so saying WHICH file is
+            // free — and "1개 실패" about a drop of thirty is a question,
+            // not an answer.
+            for (const name of report.failed) state.notify(name, 'warning');
             if (report.firstMidiPart) {
               useMidiEditorStore.getState().openPart(report.firstMidiPart);
               useDawStore.getState().setWindow('midi');
@@ -319,6 +326,9 @@ function GlobalDropOverlay() {
       setPage('home');
       if (plan.ignored.length > 0) {
         state.notify(`${plan.ignored.length}개 파일은 건너뛰었습니다`, 'warning');
+        // Same again: `ignored` is a list of paths and the line above spent
+        // it on a number.  The toast caps and counts the overflow itself.
+        for (const path of plan.ignored) state.notify(fileNameOf(path), 'warning');
       }
     };
 

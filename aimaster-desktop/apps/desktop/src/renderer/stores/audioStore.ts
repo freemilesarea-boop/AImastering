@@ -16,6 +16,7 @@ import {
   toggleFavorite as toggleFavoriteInGroup,
 } from '../audio/revisions/revision-logic.js';
 import { savedSongPaths, loadSongSettings } from '../audio/session/song-settings.js';
+import type { LayerReport } from '../audio/session/song-settings.js';
 import type { SaveDepth, SaveDither } from '../audio/save-format.js';
 
 // ── Structured error ──────────────────────────────────────────────────────────
@@ -146,6 +147,22 @@ export interface QueueItem {
    * the settings arrived.
    */
   renderedPath?: 'studio' | 'classic';
+
+  /**
+   * What the album preset managed to write on this song, and what it did not.
+   *
+   * The other half of the fix above.  `layerAlbumPreset` computes it on every
+   * studio render and says why in its own comment — "a rule the user cannot
+   * see is a rule they will not trust" — `renderSong` carries it out as
+   * `layered`, and the caller threw that away too.
+   *
+   * The rule it reports is sharp: a module counts as the SONG's the moment
+   * any one of its parameters differs from the default, and the album preset
+   * then skips that whole module for that song.  So one slider moved weeks
+   * ago keeps a module's album settings out of this record, every row still
+   * says "완료", and nothing says which songs came out different or why.
+   */
+  layered?: LayerReport;
 }
 
 export const MAX_QUEUE_SIZE = 20;
