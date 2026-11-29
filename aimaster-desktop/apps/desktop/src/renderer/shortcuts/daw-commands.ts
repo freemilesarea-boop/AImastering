@@ -1215,6 +1215,11 @@ export function buildDawCommands(deps: DawCommandDeps): Record<DawCommandId, Com
       // The button beside this reported these and the key did not, so the same
       // import told two different stories depending on how it was started.
       for (const warning of result.warnings) notify(warning, 'warning');
+      // And the file's OWN notes, which are a different list: `result` says
+      // what the import did to this session, `parsed` says what reading the
+      // file did to the file.  Only the first was ever reported, so a track
+      // that arrived repaired arrived silently.
+      for (const warning of parsed.warnings) notify(warning, 'warning');
     },
 
     'daw.zoomIn':  () => { daw().setPxPerSec(daw().pxPerSec * 1.5); },
@@ -2937,6 +2942,13 @@ export function buildDawOverrides(deps: DawCommandDeps): Partial<Record<CommandI
       if (!parsed.ok) { notify(parsed.error, 'error'); return; }
       daw().loadSession(parsed.session);
       notify('세션을 열었습니다', 'success');
+      // What opening it CHANGED.  `deserializeDawSession` migrates an older
+      // file and repairs a malformed one — the repair exists because a file
+      // whose tracks were not tracks used to parse `ok: true` and crash at
+      // the first consumer — and it returns a note per change.  Dropping
+      // those meant a session the app had quietly rewritten opened with the
+      // same two words as one it had not touched.
+      for (const warning of parsed.warnings) notify(warning, 'warning');
     },
     // A save that lands makes the recovery file unnecessary, and saying so is
     // the difference between opening the project tomorrow and being offered

@@ -143,6 +143,124 @@ async function main(): Promise<void> {
     );
   }
 
+  console.log('\n=== OPENING A SESSION SAYS WHAT OPENING IT CHANGED ===\n');
+
+  {
+    // `deserializeDawSession` migrates an older file and repairs a malformed
+    // one, and returns a note per change.  The repair is not cosmetic: it
+    // drops playlists that are not playlists, reads an unknown track kind as
+    // audio, rescales instrument levels, re-bases MIDI note times.  All three
+    // readers — open, import, crash recovery — threw the notes away, so a
+    // session the app had quietly rewritten opened with the same two words
+    // as one it had not touched.
+    const { serializeDawSession, deserializeDawSession } =
+      await import('../src/renderer/daw/model/session-io.js');
+    const { createSession } = await import('../src/renderer/daw/model/session-ops.js');
+
+    const clean = serializeDawSession(addTrack(createSession('열기', 48_000), createTrack('Vox', 'audio')));
+    const damaged = (() => {
+      const o = JSON.parse(clean) as { tracks: Array<Record<string, unknown>> };
+      // A kind this build does not have, and a track with no playlists —
+      // the two shapes `repairSession` was written for.
+      o.tracks[0]!['kind'] = 'tape-loop-9000';
+      delete o.tracks[0]!['playlists'];
+      return JSON.stringify(o);
+    })();
+
+    // The premise, before anything is asserted about the UI.
+    const parsedClean = deserializeDawSession(clean);
+    const parsedDamaged = deserializeDawSession(damaged);
+    check('a sound file needs no repair', parsedClean.ok && parsedClean.warnings.length === 0,
+      parsedClean.ok ? `${parsedClean.warnings.length} note(s)` : parsedClean.error);
+    check('and a damaged one is repaired rather than refused',
+      parsedDamaged.ok && parsedDamaged.warnings.length > 0,
+      parsedDamaged.ok ? parsedDamaged.warnings.join(' | ') : parsedDamaged.error);
+
+    // `file.openSession` is a DAW OVERRIDE of a global command and
+    // `daw.importSession` is a DAW command, so the two live in different
+    // tables.  Both are built from the same deps, which is the point — the
+    // button and the key go through whichever of these the runner picked,
+    // and this file exists because they once disagreed.
+    const run = async (
+      table: 'commands' | 'overrides', id: string, data: string,
+    ): Promise<string[]> => {
+      const said: string[] = [];
+      const deps = {
+        notify: (m: string, t?: string) => { said.push(`${t ?? 'info'}: ${m}`); },
+        openWorkspace: () => { /* not what is being tested */ },
+        daw: () => useDawStore.getState(),
+        invoke: async (channel: string) => (
+          channel === 'session:load' ? { path: '/tmp/s.lvdaw', data } : null
+        ),
+      };
+      const table_ = table === 'commands'
+        ? buildDawCommands(deps) as Record<string, () => Promise<void>>
+        : buildDawOverrides(deps) as Record<string, () => Promise<void>>;
+      const fn = table_[id];
+      if (!fn) throw new Error(`no such command: ${id}`);
+      await fn();
+      return said;
+    };
+
+    const opened = await run('overrides', 'file.openSession', damaged);
+    check(
+      'opening a repaired session says it opened',
+      opened.some((l) => l.includes('세션을 열었습니다')),
+      opened.join(' | '),
+    );
+    check(
+      'and says what had to be repaired to open it',
+      (parsedDamaged.ok ? parsedDamaged.warnings : []).every((w) => opened.some((l) => l.includes(w))),
+      opened.join(' | '),
+    );
+    check(
+      'and the repairs are warnings, not asides',
+      opened.filter((l) => l.startsWith('warning:')).length
+        === (parsedDamaged.ok ? parsedDamaged.warnings.length : -1),
+      opened.join(' | '),
+    );
+
+    const openedClean = await run('overrides', 'file.openSession', clean);
+    check(
+      'a session that needed nothing says nothing extra',
+      openedClean.filter((l) => l.startsWith('warning:')).length === 0,
+      openedClean.join(' | '),
+    );
+
+    // Crash recovery is the read where a repair is most likely and least
+    // expected: the file was written by a crash, and the person restoring it
+    // is already unsure what they have got back.  `loadRecovery` returned
+    // only the session, so there was nothing for the page to say even if it
+    // had wanted to.
+    const { loadRecovery } = await import('../src/renderer/daw/engine/autosave-driver.js');
+    const recovered = await loadRecovery(
+      async () => damaged,
+      { path: '/tmp/a.lvdaw', sessionName: '복구', savedAt: 0 } as never,
+    );
+    check(
+      'crash recovery hands back what it had to repair, not only the session',
+      'session' in recovered && recovered.warnings.length > 0
+        && recovered.warnings.join(' | ') === (parsedDamaged.ok ? parsedDamaged.warnings.join(' | ') : ''),
+      'session' in recovered ? recovered.warnings.join(' | ') : recovered.error,
+    );
+    const recoveredClean = await loadRecovery(
+      async () => clean,
+      { path: '/tmp/a.lvdaw', sessionName: '복구', savedAt: 0 } as never,
+    );
+    check(
+      'and invents nothing for a file that was fine',
+      'session' in recoveredClean && recoveredClean.warnings.length === 0,
+      'session' in recoveredClean ? recoveredClean.warnings.join(' | ') : recoveredClean.error,
+    );
+
+    const imported = await run('commands', 'daw.importSession', damaged);
+    check(
+      'importing one reports the file’s own repairs too',
+      (parsedDamaged.ok ? parsedDamaged.warnings : []).every((w) => imported.some((l) => l.includes(w))),
+      imported.join(' | '),
+    );
+  }
+
   console.log('\n=== ARMING SAYS WHAT ARMING DID ===\n');
 
   {

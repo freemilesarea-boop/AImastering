@@ -564,6 +564,9 @@ function RecoveryPrompt() {
     setDismissed(true);
     useDawStore.getState().loadSession(result.session);
     notify(`${info.sessionName} 을 복구했습니다`, 'success');
+    // Same turn, so one toast: what came back, and what had to be changed
+    // to bring it back.
+    for (const warning of result.warnings) notify(warning, 'warning');
   };
 
   return (

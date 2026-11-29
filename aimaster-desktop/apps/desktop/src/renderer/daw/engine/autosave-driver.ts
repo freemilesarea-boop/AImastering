@@ -200,17 +200,23 @@ export async function findRecoveries(
   }
 }
 
-/** Read one back.  A file that no longer parses is reported, not thrown. */
+/**
+ * Read one back.  A file that no longer parses is reported, not thrown.
+ *
+ * `warnings` comes out with the session because this is the one read where a
+ * repair is most likely and least expected: the file was written by a crash,
+ * and the person restoring it is already unsure what they have got back.
+ */
 export async function loadRecovery(
   invoke: (channel: string, ...args: unknown[]) => Promise<unknown>,
   info: RecoveryInfo,
-): Promise<{ session: DawSession } | { error: string }> {
+): Promise<{ session: DawSession; warnings: string[] } | { error: string }> {
   try {
     const raw = await invoke('autosave:read', info.path);
     if (typeof raw !== 'string') return { error: '자동 저장 파일을 읽지 못했습니다' };
     const parsed = deserializeDawSession(raw);
     if (!parsed.ok) return { error: parsed.error };
-    return { session: parsed.session };
+    return { session: parsed.session, warnings: parsed.warnings };
   } catch (err) {
     return { error: (err as Error).message };
   }
