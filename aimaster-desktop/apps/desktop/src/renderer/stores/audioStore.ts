@@ -16,6 +16,8 @@ import {
   toggleFavorite as toggleFavoriteInGroup,
 } from '../audio/revisions/revision-logic.js';
 import { savedSongPaths, loadSongSettings } from '../audio/session/song-settings.js';
+import type { LayerReport } from '../audio/session/song-settings.js';
+import type { SaveDepth, SaveDither } from '../audio/save-format.js';
 
 // ── Structured error ──────────────────────────────────────────────────────────
 
@@ -145,6 +147,22 @@ export interface QueueItem {
    * the settings arrived.
    */
   renderedPath?: 'studio' | 'classic';
+
+  /**
+   * What the album preset managed to write on this song, and what it did not.
+   *
+   * The other half of the fix above.  `layerAlbumPreset` computes it on every
+   * studio render and says why in its own comment — "a rule the user cannot
+   * see is a rule they will not trust" — `renderSong` carries it out as
+   * `layered`, and the caller threw that away too.
+   *
+   * The rule it reports is sharp: a module counts as the SONG's the moment
+   * any one of its parameters differs from the default, and the album preset
+   * then skips that whole module for that song.  So one slider moved weeks
+   * ago keeps a module's album settings out of this record, every row still
+   * says "완료", and nothing says which songs came out different or why.
+   */
+  layered?: LayerReport;
 }
 
 export const MAX_QUEUE_SIZE = 20;
@@ -318,6 +336,17 @@ interface AudioStore {
   reset: () => void;
 
   /** Advanced Settings 패널 펼침 여부 */
+  /**
+   * How a saved master is written — the depth and dither the result screen
+   * offers.  In the store rather than in that page because the keyboard
+   * export reads the same choice; when it lived in the page's useState the
+   * key could not see it and silently wrote 24-bit with no dither.
+   */
+  saveDepth: SaveDepth;
+  saveDither: SaveDither;
+  setSaveDepth: (depth: SaveDepth) => void;
+  setSaveDither: (dither: SaveDither) => void;
+
   showAdvanced: boolean;
   setShowAdvanced: (v: boolean) => void;
 
@@ -510,6 +539,10 @@ export const useAudioStore = create<AudioStore>((set, get) => ({
   updateOptions:      (patch)      => set((s) => ({ options: { ...s.options, ...patch } })),
   reset:              ()           => set({ selectedFile: null, analysis: null, masteringResult: null, qcResult: null, error: null, progress: 0, progressStage: '', queue: [], isBatchRunning: false, revisionGroup: null }),
 
+  saveDepth:          '24',
+  saveDither:         'tpdf',
+  setSaveDepth:       (saveDepth)  => set({ saveDepth }),
+  setSaveDither:      (saveDither) => set({ saveDither }),
   showAdvanced:       false,
   setShowAdvanced:    (v)          => set({ showAdvanced: v }),
 

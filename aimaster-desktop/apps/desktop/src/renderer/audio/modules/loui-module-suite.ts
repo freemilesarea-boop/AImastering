@@ -296,6 +296,21 @@ const BY_ID = new Map(LOUI_MODULES.map((m) => [m.id, m]));
 export function getModule(id: string): LouiModule | undefined { return BY_ID.get(id); }
 
 /**
+ * The name a parameter module is called by on screen.
+ *
+ * The registry is keyed by MODULE id and the parameter state is keyed by
+ * `paramModuleId`; they are not the same key, and a message that said
+ * "top-rebuild" where the rack says "Top Rebuild" would be asking the reader
+ * to do that translation themselves.  All 25 parameter modules map, so the
+ * fallback is for a module added without a rack entry — which is a real
+ * state during a build, and better named badly than not at all.
+ */
+export function parameterModuleName(id: ModuleId): string {
+  for (const m of LOUI_MODULES) if (m.paramModuleId === id) return m.displayName;
+  return id;
+}
+
+/**
  * Chain-order modules — the signal-flow lineup, excluding AI/preset entries.
  *
  * Written out explicitly rather than derived from the registry's array
