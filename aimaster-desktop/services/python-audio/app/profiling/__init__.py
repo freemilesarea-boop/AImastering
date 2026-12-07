@@ -32,6 +32,13 @@ from .recommend import (
     derive_adaptive_overrides,
     AdaptiveOverrides,
 )
+from .builtin import (
+    load_builtin_reference,
+    list_builtin_references,
+    profile_from_dict,
+    feature_fingerprint,
+    BUILTIN_DIR,
+)
 
 __all__ = [
     "ReferenceProfile",
@@ -43,6 +50,11 @@ __all__ = [
     "ReferenceProfileStereo",
     "REFERENCE_PROFILE_SCHEMA_ID",
     "EXTRACTOR_VERSION",
+    "load_builtin_reference",
+    "list_builtin_references",
+    "profile_from_dict",
+    "feature_fingerprint",
+    "BUILTIN_DIR",
     "validate_reference_profile",
     "ProfileValidationError",
     "extract_profile",

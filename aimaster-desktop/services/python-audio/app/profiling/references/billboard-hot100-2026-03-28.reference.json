@@ -1,0 +1,82 @@
+{
+  "$schema": "https://schemas.loui.studio/reference-profile/v1",
+  "id": "billboard-hot100-2026-03-28",
+  "version": "1.0.0",
+  "provenance": {
+    "sourceType": "builtin",
+    "createdAt": "2026-12-07T10:19:43+00:00",
+    "durationSec": 196.93714285714285,
+    "sampleRate": 44100,
+    "channels": 2,
+    "extractorVersion": "1.0.0",
+    "userLabel": "Median of 100 lossless commercial masters (Billboard Hot 100, 2026-03-28 chart). Aggregate only: no audio, no reconstruction data. Measured with extract_profile under numpy 1.26.4, the same code and version used on the 120-track catalogue sample it is meant to judge."
+  },
+  "features": {
+    "loudness": {
+      "integratedLufs": -8.184999999999999,
+      "truePeakDbtp": 0.305,
+      "loudnessRange": 5.699999999999999,
+      "shortTermPercentiles": {
+        "p10": -16.20166552828254,
+        "p50": -11.879440567230397,
+        "p90": -10.442209077835873
+      },
+      "momentaryPercentiles": {
+        "p10": -18.529347184745973,
+        "p50": -12.063253501771266,
+        "p90": -9.978160036952907
+      }
+    },
+    "dynamics": {
+      "crestDb": 10.13783599113268,
+      "transientDensityPerMin": 7.666192106210156,
+      "compressionScore": 0.5281474722051642
+    },
+    "tonal": {
+      "thirdOctSpectrumDb": {
+        "25": -47.92240502314158,
+        "31.5": -38.896308289103345,
+        "40": -32.077547122180434,
+        "50": -28.1695277707289,
+        "63": -28.749553087037295,
+        "80": -30.689907205598825,
+        "100": -32.0245120040037,
+        "125": -34.5934552546501,
+        "160": -36.569081904720335,
+        "200": -37.340235622030434,
+        "250": -38.037779828145204,
+        "315": -39.40668932706926,
+        "400": -39.962138465044575,
+        "500": -40.55496864127594,
+        "630": -41.88108473420538,
+        "800": -43.81382742055432,
+        "1000": -45.75692904220024,
+        "1250": -47.81150590632352,
+        "1600": -49.68737216184752,
+        "2000": -51.907052519825356,
+        "2500": -53.96550120100644,
+        "3150": -56.336644803687165,
+        "4000": -58.38846102203105,
+        "5000": -60.54771857337497,
+        "6300": -61.589362755573745,
+        "8000": -63.587937474576805,
+        "10000": -65.3373525309553,
+        "12500": -69.86895834506063,
+        "16000": -77.22320283767323,
+        "20000": -88.53410828057385
+      },
+      "spectralTiltDbPerOct": -4.672192267770287,
+      "subEnergyRatio": 0.7034330491431651,
+      "lowMidBalanceDb": -5.8592830682743315,
+      "vocalRegionEnergyDb": -20.966536701534626,
+      "airBandEnergyDb": -43.64854571539629,
+      "harshnessIndex": 0.3379370589636641
+    },
+    "stereo": {
+      "correlationMean": 0.7800715325802574,
+      "msRatioDb": 9.563647659630268,
+      "stereoWidthIndex": 0.39836905052904664
+    }
+  },
+  "featureFingerprint": "92aedbabdcb3adfc08d71d379606bffe0e4b8d998e61a64e82f1e4577ed68296"
+}
