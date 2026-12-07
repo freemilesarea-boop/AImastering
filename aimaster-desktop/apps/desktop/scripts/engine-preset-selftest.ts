@@ -98,11 +98,19 @@ function withChange(src: Obj, pointer: string, value: unknown): Obj {
  */
 const SYNTHETIC: Record<string, Obj> = {
   'multiband-eq': {
+    // The five bands the engine actually has, at their own centres and Qs —
+    // see BAND_DEFINITIONS in services/python-audio/app/mastering/multiband.py.
+    // This fixture carried low/mid/vocal/high, the retired four, and the
+    // mutation below used 'air' as its example of an invalid id; when the band
+    // table changed, 'air' became valid and the fixture's own 'vocal' became
+    // the error, so the mutation tests started passing for the wrong reason
+    // and pointing at the wrong field.
     type: 'multiband-eq', id: 'mbeq', bands: [
+      { id: 'sub', centreHz: 30, q: 1.2, gainDb: 1 },
       { id: 'low', centreHz: 90, q: 0.7, gainDb: 1 },
-      { id: 'mid', centreHz: 900, q: 0.9, gainDb: -1 },
-      { id: 'vocal', centreHz: 3000, q: 1.1, gainDb: 0.5 },
-      { id: 'high', centreHz: 9000, q: 0.8, gainDb: 1.5 },
+      { id: 'mid', centreHz: 445, q: 0.5, gainDb: -1 },
+      { id: 'pres', centreHz: 3150, q: 0.4, gainDb: 0.5 },
+      { id: 'air', centreHz: 13400, q: 1.2, gainDb: 1.5 },
     ],
   },
   dither: { type: 'dither', id: 'dith', bitDepth: 24 },
@@ -225,7 +233,10 @@ inModule('dynamic-eq', 'bands/0/q', 50, 'a Q of 50', 'bands/0/q');
 inModule('dynamic-eq', 'bands/0/mode', 'duck', 'a mode that is neither cut nor boost', 'bands/0/mode');
 inModule('dynamic-eq', 'bands/0/thresholdDb', 3, 'a threshold above 0 dB', 'bands/0/thresholdDb');
 inModule('multiband-eq', 'bands', undefined, 'the bands key removed');
-inModule('multiband-eq', 'bands/0/id', 'air', 'a band id outside low|mid|vocal|high', 'bands/0/id');
+// 'vocal' on purpose: it is the id this band was called before the table was
+// re-derived from measurement, so this also proves the retired name is refused
+// rather than quietly accepted by one of the two validators.
+inModule('multiband-eq', 'bands/0/id', 'vocal', 'a band id outside sub|low|mid|pres|air', 'bands/0/id');
 inModule('multiband-eq', 'bands/0/q', 50, 'a Q of 50', 'bands/0/q');
 inModule('multiband-eq', 'bands/0/q', undefined, 'no Q at all', 'bands/0/q');
 inModule('multiband-eq', 'bands/0/centreHz', 10, 'a centre below 20 Hz', 'bands/0/centreHz');

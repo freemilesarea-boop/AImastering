@@ -157,8 +157,8 @@ function validateModule(errs: Issue[], node: unknown, path: string): void {
       bands.forEach((b: unknown, i: number) => {
         const bp = `${path}/bands/${i}`;
         if (!isObject(b)) return;
-        if (!['low','mid','vocal','high'].includes(b['id'] as string)) {
-          errs.push({ path: `${bp}/id`, message: `multiband band id must be low|mid|vocal|high` });
+        if (!['sub','low','mid','pres','air'].includes(b['id'] as string)) {
+          errs.push({ path: `${bp}/id`, message: `multiband band id must be sub|low|mid|pres|air` });
         }
         validateNumberRange(errs, b['centreHz'], `${bp}/centreHz`, { min: 20, max: 20000 });
         validateNumberRange(errs, b['q'], `${bp}/q`, { min: 0.1, max: 10 });

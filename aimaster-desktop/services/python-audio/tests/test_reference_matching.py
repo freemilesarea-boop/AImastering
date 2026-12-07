@@ -58,19 +58,39 @@ def quiet_input_wav(tmp_path_factory):
 
 # ── multiband.py ──────────────────────────────────────────────────────────
 
-def test_band_definitions_have_4_bands():
+def test_band_definitions_are_the_five_measured_bands():
+    """
+    Was four bands named low/mid/vocal/high.  The set is now five, and the
+    boundaries are the sign changes in a measured correction curve rather than
+    round numbers -- see the comment above BAND_DEFINITIONS.  `vocal` became
+    `pres` because the band that needs a boost runs 1.1-9 kHz, not 2-5 kHz.
+    """
     from app.mastering.multiband import BAND_DEFINITIONS, BAND_KEYS
-    assert set(BAND_KEYS) == {"low", "mid", "vocal", "high"}
+    assert BAND_KEYS == ["sub", "low", "mid", "pres", "air"]
     for k in BAND_KEYS:
         lo, hi, c, q = BAND_DEFINITIONS[k]
         assert lo < hi
         assert lo <= c <= hi
+    # Contiguous and gapless: a correction derived per band has to cover the
+    # spectrum, or whatever falls in a gap is uncorrectable and unreported.
+    edges = [BAND_DEFINITIONS[k] for k in BAND_KEYS]
+    for (_, hi, _, _), (lo2, _, _, _) in zip(edges, edges[1:]):
+        assert hi == lo2, f"gap or overlap at {hi} / {lo2}"
+    # Q tracks width.  At Q 1.0 the old `low` covered 3.3 octaves with a narrow
+    # bump: a requested -10 dB landed as -0.8 dB at 25 Hz.
+    for k in BAND_KEYS:
+        lo, hi, c, q = BAND_DEFINITIONS[k]
+        ideal = c / (hi - lo)
+        assert 0.5 < q / ideal < 2.0, (
+            f"{k}: Q {q} is far from centre/width {ideal:.2f}; a peaking filter "
+            "only applies even gain across its band when the two are close"
+        )
 
 
-def test_measure_band_profile_returns_4_dB_values(reference_wav):
-    from app.mastering.multiband import measure_band_profile
+def test_measure_band_profile_returns_one_value_per_band(reference_wav):
+    from app.mastering.multiband import measure_band_profile, BAND_KEYS
     bands = measure_band_profile(reference_wav)
-    assert set(bands.keys()) == {"low", "mid", "vocal", "high"}
+    assert set(bands.keys()) == set(BAND_KEYS)
     for k, v in bands.items():
         assert -120 <= v <= 0, f"{k} band {v} dB out of range"
 
@@ -79,7 +99,7 @@ def test_build_multiband_eq_chain_skips_small_deltas():
     from app.mastering.multiband import build_multiband_eq_chain
     # All deltas < 0.3 → no filter generated
     chain, applied = build_multiband_eq_chain(
-        {"low": 0.1, "mid": -0.2, "vocal": 0.0, "high": 0.05}
+        {"sub": 0.1, "low": 0.1, "mid": -0.2, "pres": 0.0, "air": 0.05}
     )
     assert chain == ""
     assert applied == []
@@ -88,36 +108,43 @@ def test_build_multiband_eq_chain_skips_small_deltas():
 def test_build_multiband_eq_chain_emits_equalizer_per_band():
     from app.mastering.multiband import build_multiband_eq_chain
     chain, applied = build_multiband_eq_chain(
-        {"low": +1.5, "mid": -2.0, "vocal": -1.0, "high": +0.8}
+        {"sub": +1.0, "low": +1.5, "mid": -2.0, "pres": -1.0, "air": +0.8}
     )
-    # 4 equalizer filters joined by commas
-    assert chain.count("equalizer=") == 4
-    assert len(applied) == 4
-    assert {a["band"] for a in applied} == {"low", "mid", "vocal", "high"}
+    # one equalizer filter per band, joined by commas
+    from app.mastering.multiband import BAND_KEYS
+    assert chain.count("equalizer=") == len(BAND_KEYS)
+    assert len(applied) == len(BAND_KEYS)
+    assert {a["band"] for a in applied} == {"sub", "low", "mid", "pres", "air"}
 
 
-def test_build_multiband_eq_chain_clamps_vocal_boost():
-    """Vocal-band boost > +2 dB must be clamped to +2 dB by vocal protection."""
+def test_build_multiband_eq_chain_clamps_presence_boost():
+    """
+    Presence-band boost > +2 dB must be clamped.  The guard used to key on
+    the literal "vocal", so renaming the band to `pres` would have turned it
+    off silently — the branch would stop matching and every boost would pass.
+    It keys on PRESENCE_PROTECTION_KEY now, and this test is what would catch
+    that happening again.
+    """
     from app.mastering.multiband import build_multiband_eq_chain
     log: list[dict] = []
     chain, applied = build_multiband_eq_chain(
-        {"vocal": +4.0}, protection_log=log,
+        {"pres": +4.0}, protection_log=log,
     )
-    vocal_entry = next(a for a in applied if a["band"] == "vocal")
-    assert vocal_entry["requestedDb"] == 4.0
-    assert vocal_entry["appliedDb"]   == 2.0
-    assert any("vocal_boost" in c["where"] for c in log)
+    entry = next(a for a in applied if a["band"] == "pres")
+    assert entry["requestedDb"] == 4.0
+    assert entry["appliedDb"]   == 2.0
+    assert any("presence_boost" in c["where"] for c in log)
 
 
-def test_build_multiband_eq_chain_does_not_clamp_vocal_cut():
+def test_build_multiband_eq_chain_does_not_clamp_presence_cut():
     """Vocal-band CUTS pass through (cuts reduce harshness, are user-requested)."""
     from app.mastering.multiband import build_multiband_eq_chain
     log: list[dict] = []
     chain, applied = build_multiband_eq_chain(
-        {"vocal": -3.5}, protection_log=log,
+        {"pres": -3.5}, protection_log=log,
     )
-    vocal_entry = next(a for a in applied if a["band"] == "vocal")
-    assert vocal_entry["appliedDb"] == -3.5
+    entry = next(a for a in applied if a["band"] == "pres")
+    assert entry["appliedDb"] == -3.5
     assert log == []
 
 
@@ -130,7 +157,7 @@ def test_analyze_reference_returns_full_profile(reference_wav):
     assert profile.durationSec > 9.0
     assert profile.integratedLufs < 0   # well below 0 LUFS
     assert profile.crestDb > 5.0        # noise has >5 dB crest
-    assert set(profile.bands.keys()) == {"low", "mid", "vocal", "high"}
+    assert set(profile.bands.keys()) == {"sub", "low", "mid", "pres", "air"}
     assert profile.stereoWidth is not None  # stereo file
 
 
@@ -147,7 +174,7 @@ def test_compute_target_profile_copies_reference():
     ref = ReferenceProfile(
         path="x", durationSec=10.0, integratedLufs=-12.0, truePeakDbtp=-1.5,
         lra=8.0, samplePeakDb=-3.0, rmsDb=-15.0, crestDb=12.0,
-        bands={"low": -12.0, "mid": -10.0, "vocal": -15.0, "high": -20.0},
+        bands={"sub": -14.0, "low": -12.0, "mid": -10.0, "pres": -15.0, "air": -20.0},
         stereoWidth=0.4, lrCorrelation=0.85, available=True,
     )
     target = compute_target_profile(ref)
@@ -163,7 +190,7 @@ def test_compute_target_profile_respects_lufs_override():
     ref = ReferenceProfile(
         path="x", durationSec=10.0, integratedLufs=-9.0, truePeakDbtp=-1.0,
         lra=4.0, samplePeakDb=-2.0, rmsDb=-12.0, crestDb=10.0,
-        bands={"low": -10.0, "mid": -8.0, "vocal": -12.0, "high": -16.0},
+        bands={"sub": -12.0, "low": -10.0, "mid": -8.0, "pres": -12.0, "air": -16.0},
         stereoWidth=0.3, lrCorrelation=0.9, available=True,
     )
     target = compute_target_profile(ref, target_lufs_override=-14.0)
@@ -179,7 +206,7 @@ def test_compute_match_score_perfect():
     profile = ReferenceProfile(
         path="x", durationSec=10.0, integratedLufs=-14.0, truePeakDbtp=-1.0,
         lra=8.0, samplePeakDb=-3.0, rmsDb=-15.0, crestDb=12.0,
-        bands={"low": -12.0, "mid": -10.0, "vocal": -15.0, "high": -20.0},
+        bands={"sub": -14.0, "low": -12.0, "mid": -10.0, "pres": -15.0, "air": -20.0},
         stereoWidth=0.4, lrCorrelation=0.85, available=True,
     )
     target = {
@@ -199,12 +226,12 @@ def test_compute_match_score_off_target_drops():
         path="x", durationSec=10.0, integratedLufs=-18.0,  # 4 LU off
         truePeakDbtp=-1.0, lra=2.0,                         # 6 LU off
         samplePeakDb=-3.0, rmsDb=-15.0, crestDb=12.0,
-        bands={"low": -20.0, "mid": -18.0, "vocal": -25.0, "high": -30.0},  # all 8-10 dB off
+        bands={"sub": -22.0, "low": -20.0, "mid": -18.0, "pres": -25.0, "air": -30.0},  # all 8-10 dB off
         stereoWidth=0.4, lrCorrelation=0.85, available=True,
     )
     target = {
         "targetLufs": -14.0, "targetTruePeak": -1.0, "targetLra": 8.0,
-        "targetBands": {"low": -12.0, "mid": -10.0, "vocal": -15.0, "high": -20.0},
+        "targetBands": {"sub": -14.0, "low": -12.0, "mid": -10.0, "pres": -15.0, "air": -20.0},
         "targetStereoWidth": 0.4,
     }
     scores = compute_match_score(profile, target)
@@ -221,18 +248,18 @@ def test_derive_eq_correction_clamps_max():
     p = ReferenceProfile(
         path="x", durationSec=10.0, integratedLufs=-22.0, truePeakDbtp=-3.0,
         lra=12.0, samplePeakDb=-5.0, rmsDb=-22.0, crestDb=14.0,
-        bands={"low": -30.0, "mid": -25.0, "vocal": -28.0, "high": -40.0},
+        bands={"sub": -32.0, "low": -30.0, "mid": -25.0, "pres": -28.0, "air": -40.0},
         stereoWidth=0.3, lrCorrelation=0.8, available=True,
     )
     target = {
-        "targetBands": {"low": -10.0, "mid": -10.0, "vocal": -15.0, "high": -15.0},
+        "targetBands": {"sub": -10.0, "low": -10.0, "mid": -10.0, "pres": -15.0, "air": -15.0},
     }
     deltas = derive_eq_correction(p, target, max_band_correction_db=4.0)
     # All deltas clamped to ±4 dB
     for k, v in deltas.items():
         assert -4.0 <= v <= 4.0
-    # vocal boost extra-clamped to +2 dB
-    assert deltas["vocal"] <= 2.0
+    # presence boost extra-clamped to +2 dB
+    assert deltas["pres"] <= 2.0
 
 
 # ── iterative.py (smoke) ──────────────────────────────────────────────────

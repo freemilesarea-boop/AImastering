@@ -16,7 +16,12 @@ export type FilterType = 'low_shelf' | 'high_shelf' | 'peak' | 'high_pass' | 'lo
 
 export type DynamicEqMode = 'cut' | 'boost';
 
-export type MultibandId = 'low' | 'mid' | 'vocal' | 'high';
+// Band ids mirror Python's multiband.BAND_DEFINITIONS, which went from four
+// bands to five because the correction curve measured against commercial
+// masters CHANGES SIGN inside the old `low` (20-200 Hz) and `high`
+// (5-16 kHz) spans, and one peaking filter has one sign.  `vocal` became
+// `pres` because the band needing a boost runs 1.1-9 kHz, not 2-5 kHz.
+export type MultibandId = 'sub' | 'low' | 'mid' | 'pres' | 'air';
 
 export type DitherAlgorithm =
   | 'tpdf'
@@ -87,7 +92,7 @@ export interface EngineDynamicEqModule {
   bands: EngineDynamicEqBand[];
 }
 
-// ── Multiband EQ (Python multiband.py — reference matching 4-band) ──────────
+// ── Multiband EQ (Python multiband.py — reference matching, 5 bands) ───────
 
 export interface EngineMultibandEqBand {
   id: MultibandId;

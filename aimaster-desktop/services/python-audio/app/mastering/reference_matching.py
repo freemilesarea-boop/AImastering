@@ -36,6 +36,7 @@ from app.utils.ffmpeg_wrapper import loudnorm_pass1, FFmpegError
 from app.utils.logger import log
 from app.mastering.multiband import (
     BAND_DEFINITIONS, BAND_KEYS, measure_band_profile,
+    PRESENCE_PROTECTION_KEY, PRESENCE_MAX_BOOST_DB,
 )
 
 try:
@@ -449,7 +450,10 @@ def compare_input_vs_reference(
     ref_norm = _normalise(ref_bands)
 
     biggest_offender: tuple[str, float] | None = None
-    for k in ("low", "mid", "vocal", "high"):
+    # Was the four band names spelled out.  A spelled-out list silently
+    # stops covering the bands when the band table changes, so it reads
+    # the table instead.
+    for k in BAND_KEYS:
         if k in in_norm and k in ref_norm:
             diff = abs(in_norm[k] - ref_norm[k])
             if biggest_offender is None or diff > biggest_offender[1]:
@@ -530,9 +534,11 @@ def derive_eq_correction(
         # clamp
         max_pos = max_band_correction_db
         max_neg = -max_band_correction_db
-        # Vocal band: never boost more than +2 dB to avoid harshness/sibilance
-        if key == "vocal":
-            max_pos = min(max_pos, 2.0)
+        # Presence band: never boost more than +2 dB (harshness, sibilance).
+        # Keyed on the band table's own constant so renaming the band cannot
+        # switch the cap off without anyone noticing.
+        if key == PRESENCE_PROTECTION_KEY:
+            max_pos = min(max_pos, PRESENCE_MAX_BOOST_DB)
         delta = max(max_neg, min(max_pos, delta))
         out[key] = round(delta, 2)
     return out

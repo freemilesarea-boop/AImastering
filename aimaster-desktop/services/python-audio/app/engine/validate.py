@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .schema import ENGINE_PRESET_SCHEMA_ID
+from .schema import ENGINE_PRESET_SCHEMA_ID, MULTIBAND_IDS
 
 # `fullmatch`, not `match`: in Python `$` also matches just before a final
 # newline, so `re.match(r"^\d+\.\d+\.\d+$", "1.0.0\n")` SUCCEEDS while
@@ -154,8 +154,9 @@ def _validate_module(errors: list[dict[str, str]], node: Any, path: str) -> None
             bp = f"{path}/bands/{i}"
             if not isinstance(b, dict):
                 continue
-            if b.get("id") not in ("low", "mid", "vocal", "high"):
-                _err(errors, f"{bp}/id", "must be low|mid|vocal|high")
+            if b.get("id") not in MULTIBAND_IDS:
+                _err(errors, f"{bp}/id",
+                     "must be " + "|".join(MULTIBAND_IDS))
             _range(errors, b.get("centreHz"), f"{bp}/centreHz", 20, 20000)
             _range(errors, b.get("q"), f"{bp}/q", 0.1, 10)
             _range(errors, b.get("gainDb"), f"{bp}/gainDb", -12, 12)

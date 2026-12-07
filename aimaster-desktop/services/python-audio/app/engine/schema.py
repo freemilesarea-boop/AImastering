@@ -8,7 +8,7 @@ schema drift.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Literal, Optional
+from typing import Any, Literal, Optional, get_args
 
 # Authoritative version constants (mirrors ts/engine/index.ts).
 ENGINE_PRESET_SCHEMA_ID = "https://schemas.loui.studio/engine-preset/v1"
@@ -16,7 +16,19 @@ ENGINE_API_VERSION = "1.0.0"
 
 FilterType = Literal["low_shelf", "high_shelf", "peak", "high_pass", "low_pass"]
 DynamicEqMode = Literal["cut", "boost"]
-MultibandId = Literal["low", "mid", "vocal", "high"]
+# The five measured bands; see app/mastering/multiband.py BAND_DEFINITIONS
+# for why these edges and not the old low/mid/vocal/high four.  Kept in
+# step with MultibandId in packages/shared-types/src/engine/modules.ts --
+# engine-preset-selftest cross-checks the two validators and fails on drift.
+MultibandId = Literal["sub", "low", "mid", "pres", "air"]
+
+# The same ids as a tuple, for the validator -- derived from the Literal rather
+# than typed out again, because a validator with its own copy of the list is
+# exactly how one half of a schema starts accepting what the other half
+# rejects.  `tests/test_engine_validate.py` checks it against the processor's
+# BAND_DEFINITIONS, which this module deliberately does not import (that would
+# pull numpy into the schema layer).
+MULTIBAND_IDS: tuple[str, ...] = get_args(MultibandId)
 VocalProtectionPolicy = Literal["off", "safe", "strict"]
 SafeMode = Literal["none", "safe", "vocal_safe", "low_limit"]
 LimiterStrength = Literal["low", "medium", "high"]

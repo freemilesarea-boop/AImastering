@@ -542,7 +542,7 @@ export interface TargetProfile {
 }
 
 export interface AppliedBandCorrection {
-  band:        'low' | 'mid' | 'vocal' | 'high';
+  band:        'sub' | 'low' | 'mid' | 'pres' | 'air';
   rangeHz:     [number, number];
   centreHz:    number;
   q:           number;

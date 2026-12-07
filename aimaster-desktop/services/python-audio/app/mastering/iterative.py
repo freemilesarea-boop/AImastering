@@ -22,9 +22,9 @@ Returns a dict layered on top of the last iteration's run_pipeline result:
     "referenceMatch": {
        "overall": 87.5,
        "lufs": 95, "lra": 80, "truePeak": 100,
-       "bands": {"low": 92, "mid": 85, "vocal": 90, "high": 75},
+       "bands": {"sub": 92, "low": 92, "mid": 85, "pres": 90, "air": 75},
        "stereoWidth": 88,
-       "weakestAxis": "band:high",
+       "weakestAxis": "band:air",
        "iterations": 2,
        "perIteration": [...short summary per pass...],
     },
