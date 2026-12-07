@@ -54,9 +54,14 @@ UNREACHABLE_FROM_MAIN = {
     "app.mastering.calibration.regression", "app.mastering.calibration.reproducibility",
     "app.mastering.calibration.response_analyzer", "app.mastering.calibration.runtime_validator",
     "app.mastering.calibration.schema", "app.mastering.calibration.sweep_registry",
-    # Profiling — the reference-profile tooling.
-    "app.profiling", "app.profiling.compare", "app.profiling.extract",
-    "app.profiling.recommend", "app.profiling.schema", "app.profiling.validate",
+    # Profiling used to be pinned here in full — the whole package was offline
+    # tooling, because `extract_profile` could WRITE a reference profile and
+    # nothing could read one back.  `list_builtin_references` and
+    # `master_with_reference`'s `builtin_reference` parameter now reach
+    # app.profiling.builtin, which pulls in the package, its schema and its
+    # validator, so the six entries that were here are reachable and gone.
+    # app.profiling.compare / .recommend are reachable the same way, through
+    # the package's own __init__.
     # The package root itself has no code.
     "app",
 }

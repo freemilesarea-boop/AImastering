@@ -55,6 +55,10 @@ from app.mastering.reference_matching import (
     analyze_reference, compute_target_profile, validate_reference,
     compare_input_vs_reference,
 )
+from app.profiling.builtin import (
+    builtin_target_profile, describe_builtin_references,
+)
+from app.profiling.validate import ProfileValidationError
 from app.mastering.reference_presets import (
     list_reference_presets, get_reference_preset, recommend_preset_for_input,
 )
@@ -128,10 +132,30 @@ def _handle_master_with_reference(params: dict, job_id: str) -> dict:
         params = dict(params)  # don't mutate caller's dict
         params["target_profile"] = preset_target
 
+    # And `builtin_reference` as a MEASURED alternative to both — the aggregate
+    # of real commercial masters rather than a hand-tuned genre curve.  It
+    # carries no `targetBands`: see TRANSFERABLE_TARGET_AXES in
+    # app/profiling/builtin.py, where the profile's spectrum and the loop's
+    # band measurement are shown to disagree about shape by up to 28 dB, and
+    # `derive_eq_correction` skips bands a target does not name.  So this
+    # matches loudness, true peak, range, width and crest, and leaves the
+    # spectrum alone rather than moving it by a number it cannot justify.
+    builtin_id = params.get("builtin_reference")
+    if builtin_id and not params.get("target_profile"):
+        try:
+            builtin_target = builtin_target_profile(builtin_id)
+        except (FileNotFoundError, ProfileValidationError) as exc:
+            raise ValueError(
+                f"Unknown or invalid builtin_reference: {builtin_id!r} ({exc}). "
+                f"Use list_builtin_references to see available ids."
+            ) from exc
+        params = dict(params)
+        params["target_profile"] = builtin_target
+
     if not params.get("reference_path") and not params.get("target_profile"):
         raise ValueError(
             "params.reference_path, params.target_profile, "
-            "or params.reference_preset is required"
+            "params.reference_preset, or params.builtin_reference is required"
         )
     return master_with_reference(params, job_id, _send_progress)
 
@@ -177,6 +201,24 @@ def _handle_analyze_reference(params: dict, _job_id: str) -> dict:
 def _handle_list_reference_presets(_params: dict, _job_id: str) -> dict:
     """Return all built-in reference presets (no audio analysis required)."""
     return {"presets": list_reference_presets()}
+
+
+def _handle_list_builtin_references(_params: dict, _job_id: str) -> dict:
+    """
+    Return the MEASURED reference profiles the engine ships.
+
+    Different thing from `list_reference_presets`, which returns the eight
+    hand-tuned genre targets.  These are aggregate measurements of real
+    commercial masters, fingerprint-checked on load, and they are what
+    `master_with_reference`'s `builtin_reference` parameter accepts.
+
+    This handler is why `app.profiling.builtin` exists in a reachable form at
+    all.  `extract_profile` could write a profile and nothing could read one
+    back, so a measured target could be produced and then not consumed -- and
+    the loader I wrote for that had the same defect one level up: it shipped
+    with no caller, which `tests/test_engine_module_reach.py` refused.
+    """
+    return {"references": describe_builtin_references()}
 
 
 def _handle_recommend_reference_preset(params: dict, _job_id: str) -> dict:
@@ -272,6 +314,7 @@ HANDLERS = {
     "master_with_reference":     _handle_master_with_reference,
     "analyze_reference":         _handle_analyze_reference,
     "list_reference_presets":    _handle_list_reference_presets,
+    "list_builtin_references":   _handle_list_builtin_references,
     "recommend_reference_preset": _handle_recommend_reference_preset,
     "qc_check":                  _handle_qc,
     "env_info":                  _handle_env_info,

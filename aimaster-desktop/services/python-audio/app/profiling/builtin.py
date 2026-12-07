@@ -147,3 +147,83 @@ def load_builtin_reference(profile_id: str) -> ReferenceProfile:
             "message": f"must equal {REFERENCE_PROFILE_SCHEMA_ID}",
         }])
     return profile_from_dict(data)
+
+
+def describe_builtin_references() -> list[dict]:
+    """
+    Every shipped profile with the figures a chooser needs, ids first.
+
+    Fingerprint-checked on the way through, so a tampered profile is a loud
+    failure here rather than a quiet wrong number in the list.
+    """
+    out: list[dict] = []
+    for pid in list_builtin_references():
+        p = load_builtin_reference(pid)
+        ln, tn = p.features.loudness, p.features.tonal
+        out.append({
+            "id":              pid,
+            "label":           p.provenance.userLabel or pid,
+            "sourceType":      p.provenance.sourceType,
+            "createdAt":       p.provenance.createdAt,
+            "durationSec":     round(p.provenance.durationSec, 2),
+            "integratedLufs":  round(ln.integratedLufs, 2),
+            "truePeakDbtp":    round(ln.truePeakDbtp, 2),
+            "loudnessRange":   round(ln.loudnessRange, 2),
+            "spectralTiltDbPerOct": round(tn.spectralTiltDbPerOct, 3),
+            "thirdOctBins":    len(tn.thirdOctSpectrumDb),
+            "featureFingerprint": p.featureFingerprint,
+        })
+    return out
+
+
+# The axes a builtin profile can hand the mastering loop, and the one it cannot.
+#
+# WHY `targetBands` IS NOT IN THE LIST, measured rather than assumed.  A
+# profile's `thirdOctSpectrumDb` comes from `extract.py`; the iterative loop
+# compares a target against `multiband.measure_band_profile`, which computes
+# band energy a different way.  Integrating this profile's own 30 bins over
+# BAND_DEFINITIONS, against running `measure_band_profile` over the same 100
+# masters -- band function minus spectrum integration, in dB:
+#
+#     sub  +4.12    low  +7.71    mid  +13.80    pres  +20.49    air  +28.23
+#
+# NOT AN OFFSET.  A 24.1 dB spread, rising monotonically with frequency: the
+# two disagree about the spectrum's shape, so no single calibration number
+# reconciles them.  And `derive_eq_correction` subtracts absolute values,
+#
+#     delta = target_bands[key] - input_profile.bands[key]
+#
+# so a target built from the spectrum would ask for a DIFFERENT wrong
+# correction in every band -- up to 28 dB, far past the +-4 dB clamp, in the
+# same direction on every track.  Until the two are put on one scale this
+# profile declines to speak about bands.  An absent key is skipped by the loop;
+# a wrong one is chased.  `tests/test_builtin_reference.py` holds both the
+# spread and its monotonicity, so if someone unifies the scales the test says
+# to come back here.
+TRANSFERABLE_TARGET_AXES: tuple[str, ...] = (
+    "targetLufs", "targetTruePeak", "targetLra",
+    "targetStereoWidth", "targetCrestDb",
+)
+
+
+def builtin_target_profile(profile_id: str) -> dict:
+    """
+    One shipped profile as a target dict for `master_with_reference`.
+
+    Same shape as `reference_matching.compute_target_profile`, minus
+    `targetBands` -- see TRANSFERABLE_TARGET_AXES for the measurement that says
+    why.  The true-peak value is passed through as measured, clamps included,
+    because this is a reference profile and not a delivery decision; the
+    delivery ceiling is applied downstream.
+    """
+    p = load_builtin_reference(profile_id)
+    ln = p.features.loudness
+    return {
+        "targetLufs":          round(ln.integratedLufs, 2),
+        "targetTruePeak":      round(min(-1.0, max(-8.0, ln.truePeakDbtp)), 2),
+        "targetLra":           round(max(1.0, min(30.0, ln.loudnessRange)), 2),
+        "targetStereoWidth":   round(p.features.stereo.stereoWidthIndex, 3),
+        "targetCrestDb":       round(p.features.dynamics.crestDb, 2),
+        "sourceReferencePath": f"builtin:{profile_id}",
+        "featureFingerprint":  p.featureFingerprint,
+    }

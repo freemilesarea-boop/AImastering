@@ -35,8 +35,11 @@ from .recommend import (
 from .builtin import (
     load_builtin_reference,
     list_builtin_references,
+    describe_builtin_references,
+    builtin_target_profile,
     profile_from_dict,
     feature_fingerprint,
+    TRANSFERABLE_TARGET_AXES,
     BUILTIN_DIR,
 )
 
@@ -52,6 +55,9 @@ __all__ = [
     "EXTRACTOR_VERSION",
     "load_builtin_reference",
     "list_builtin_references",
+    "describe_builtin_references",
+    "builtin_target_profile",
+    "TRANSFERABLE_TARGET_AXES",
     "profile_from_dict",
     "feature_fingerprint",
     "BUILTIN_DIR",
