@@ -29,7 +29,7 @@ import type {
   DynamicEqReport,
 } from '@aimaster/shared-types';
 import { LIMITER_STRENGTH_LABELS } from '@aimaster/shared-types';
-import { tpCeilingFor } from '@aimaster/shared-types';
+import { applyTpCeiling, tpCeilingFor } from '@aimaster/shared-types';
 import type { MasteringStyle, LimiterStrength } from '@aimaster/shared-types';
 import SectionAnalysisPanel from '../components/SectionAnalysisPanel.js';
 import AIArtifactWarningPanel from '../components/AIArtifactWarningPanel.js';
@@ -571,7 +571,17 @@ function QCSummary() {
   // Spotify asks a master that loud to stay under -2.0.  The QC row grades
   // the job the user actually ordered, and the ceiling comes from the rule.
   const targetLufs = options.targetLufs;
-  const targetTp   = tpCeilingFor(targetLufs);
+
+  // Graded against the ceiling THIS JOB was given, not against the rule.
+  // Those are the same number for every style but the waived one, and for
+  // that one the difference matters: grading a deliberately waived -0.8 dBTP
+  // master against -2.0 puts an amber dot next to the app's own decision, so
+  // the app would be reporting its intended behaviour as a defect.  Same
+  // call, same arguments as the render path, so the row cannot grade against
+  // a ceiling the limiter was never asked for.
+  const tp = applyTpCeiling(options.targetTp ?? tpCeilingFor(targetLufs),
+                            targetLufs, options.style);
+  const targetTp = tp.tp;
 
   // A check needs a measurement.  Without one the row says so rather than
   // claiming a pass or a failure nobody measured.
@@ -581,7 +591,11 @@ function QCSummary() {
   const items = [
     { label: `${targetLufs.toFixed(1)} LUFS 달성`,  ok: lufsOk,
       note: `${fmt(after?.integratedLufs)} LUFS` },
-    { label: `True Peak ${targetTp.toFixed(1)} dBTP 이하`, ok: tpOk,
+    // The label says when the ceiling is not the spec's, because a green dot
+    // against a waived ceiling otherwise reads as "meets the standard".
+    { label: `True Peak ${targetTp.toFixed(1)} dBTP 이하`
+             + (tp.waivedCeiling === null ? '' : ` (규격 ${tp.waivedCeiling.toFixed(1)} 면제)`),
+      ok: tpOk,
       note: `${fmt(after?.truePeakDbtp)} dBTP` },
     { label: '처리 완료', ok: true, note: `${result.processingTimeSec.toFixed(1)}s` },
   ];

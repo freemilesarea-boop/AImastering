@@ -1224,6 +1224,50 @@ export function tpCeilingFor(targetLufs: number): number {
   return targetLufs > NORMALISATION_TARGET_LUFS ? TP_CEILING_HOT_DBTP : TP_CEILING_DBTP;
 }
 
+/**
+ * Styles the hot ceiling does NOT bind, because loudness is what they are for.
+ *
+ * THIS IS A DELIBERATE DEPARTURE FROM THE SPEC QUOTED ABOVE, and it is here
+ * rather than inside `tpCeilingFor` so that it reads as the exception it is.
+ * The spec is not wrong about the physics.  It is wrong about the market.
+ *
+ * Measured, not assumed.  100 lossless commercial masters — the Billboard
+ * Hot 100 of 2026-03-28, the same set shipped as
+ * `profiling/references/billboard-hot100-2026-03-28.reference.json` — give a
+ * true-peak distribution of:
+ *
+ *     p10  -0.06 dBTP      p50  +0.30 dBTP      p90  +0.96 dBTP
+ *
+ * The median chart master is ABOVE zero.  Not near -1, not near -2: over.
+ * More than half of the hundred records this product's users are placed next
+ * to clip their true peak on purpose, and they are all running through the
+ * same lossy codecs the -2.0 figure exists to protect.
+ *
+ * So the rule's cost at -9 LUFS is not theoretical.  Holding a -9 LUFS master
+ * under -2.0 dBTP instead of -0.8 drops its peak-to-loudness ratio from 8.2 to
+ * 7.0 dB, which is 1.2 dB more limiting on the same source — the product would
+ * be trading audible density for an inaudible safety margin nobody the user
+ * competes with is keeping.
+ *
+ * WHY ONLY THIS ONE STYLE.  Every other style's identity is something else
+ * (transparency, warmth, width), so the headroom costs them nothing and the
+ * default should be the safe one.  `kpop_loud` is the single style whose whole
+ * promise is "as loud as the chart".  Keeping the rule on by default and
+ * naming the one exception is the arrangement where adding a style cannot
+ * accidentally opt out: a new id is bound until it is listed here.
+ *
+ * The user is told; see `describeTpWaiver`.  A waived ceiling is a thing the
+ * app knows and the user does not, which is the bug class the block above was
+ * written to kill — the waiver does not get to be silent just because it is
+ * intentional.
+ */
+export const TP_CEILING_WAIVED_STYLES: readonly string[] = ['kpop_loud'];
+
+/** Whether this style is exempt from the hot ceiling. */
+export function isTpCeilingWaived(style: string | null | undefined): boolean {
+  return typeof style === 'string' && TP_CEILING_WAIVED_STYLES.includes(style);
+}
+
 /** What `applyTpCeiling` decided, including what it changed and from what. */
 export interface TpCeilingDecision {
   /** The ceiling to use. */
@@ -1239,6 +1283,15 @@ export interface TpCeilingDecision {
    * not mention it.
    */
   tightenedFrom: number | null;
+  /**
+   * The ceiling a waiver declined to apply — otherwise null.
+   *
+   * Set only when the rule WOULD have moved the caller's value and a style in
+   * `TP_CEILING_WAIVED_STYLES` kept it.  `tightenedFrom` and this are
+   * mutually exclusive by construction: either the rule bound or it was
+   * waived, never both.
+   */
+  waivedCeiling: number | null;
 }
 
 /**
@@ -1246,16 +1299,28 @@ export interface TpCeilingDecision {
  *
  * dBTP is negative-is-safer, so "stricter" is the lower number and a caller
  * who already asked for -3.0 keeps it.
+ *
+ * `style` is optional and omitting it means "no waiver", so a call site that
+ * does not know the style gets the safe default rather than the loose one.
+ * That is the direction the ambiguity has to fall: a forgotten argument must
+ * not be a way to ship a hot master with no headroom.
  */
-export function applyTpCeiling(requestedTp: number, targetLufs: number): TpCeilingDecision {
+export function applyTpCeiling(
+  requestedTp: number,
+  targetLufs: number,
+  style?: string | null,
+): TpCeilingDecision {
   const ceiling = tpCeilingFor(targetLufs);
   if (!Number.isFinite(requestedTp)) {
-    return { tp: ceiling, ceiling, tightenedFrom: null };
+    return { tp: ceiling, ceiling, tightenedFrom: null, waivedCeiling: null };
   }
   if (requestedTp <= ceiling) {
-    return { tp: requestedTp, ceiling, tightenedFrom: null };
+    return { tp: requestedTp, ceiling, tightenedFrom: null, waivedCeiling: null };
   }
-  return { tp: ceiling, ceiling, tightenedFrom: requestedTp };
+  if (isTpCeilingWaived(style)) {
+    return { tp: requestedTp, ceiling, tightenedFrom: null, waivedCeiling: ceiling };
+  }
+  return { tp: ceiling, ceiling, tightenedFrom: requestedTp, waivedCeiling: null };
 }
 
 /** One sentence for the user when the rule moved their ceiling, else null. */
@@ -1263,4 +1328,19 @@ export function describeTpCeiling(d: TpCeilingDecision): string | null {
   if (d.tightenedFrom === null) return null;
   return `트루피크 실링을 ${d.tightenedFrom.toFixed(1)} → ${d.tp.toFixed(1)} dBTP 로 내렸습니다 `
     + `— ${NORMALISATION_TARGET_LUFS.toFixed(0)} LUFS 보다 큰 마스터는 손실 압축에서 왜곡이 생깁니다`;
+}
+
+/**
+ * One sentence for the user when a waiver kept their loose ceiling, else null.
+ *
+ * It names the risk rather than the rule, because the user who picked this
+ * style already decided they want the loudness — what they have not been told
+ * is what it costs on a lossy encode.  A waiver nobody mentions is the same
+ * failure as a clamp nobody mentions, pointed the other way.
+ */
+export function describeTpWaiver(d: TpCeilingDecision): string | null {
+  if (d.waivedCeiling === null) return null;
+  return `트루피크 ${d.tp.toFixed(1)} dBTP 를 그대로 둡니다 `
+    + `— 규격은 ${d.waivedCeiling.toFixed(1)} dBTP 이지만 차트 상위 100곡의 중앙값은 +0.3 dBTP 입니다. `
+    + `음압은 지키고, 손실 압축 왜곡 위험은 감수합니다`;
 }

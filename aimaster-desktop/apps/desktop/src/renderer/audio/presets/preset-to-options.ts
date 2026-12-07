@@ -58,22 +58,29 @@ export interface PresetMasteringOptions {
  * matching how the export reads width.
  */
 /**
- * Whether this preset's own ceiling is looser than its own loudness allows,
- * and by how much — or null when it is already compliant.
+ * What the ceiling rule decided for this preset — tightened, waived, or no
+ * change.
  *
- * `louiPresetToMasteringOptions` clamps unconditionally, because a safety
- * default that depends on a caller remembering to ask is not a default.  But
- * clamping in silence is the bug this codebase keeps finding in itself, so the
- * fact is available separately and the screen that applies a preset says it.
+ * `louiPresetToMasteringOptions` applies the rule unconditionally, because a
+ * safety default that depends on a caller remembering to ask is not a default.
+ * But deciding in silence is the bug this codebase keeps finding in itself, so
+ * the decision is available separately and the screen that applies a preset
+ * reports it.
  *
- * Six shipped presets need it: targets from -13 down to -8 LUFS, every one
- * carrying a -1.0 dBTP ceiling.  At -8 LUFS that is six loudness units past
- * the point where Spotify's own document asks for -2.0.
+ * Six shipped presets are tightened: targets from -13 down to -8 LUFS, every
+ * one carrying a -1.0 dBTP ceiling.  At -8 LUFS that is six loudness units
+ * past the point where Spotify's own document asks for -2.0.  `kpop-loud` is
+ * the one that is waived instead — see TP_CEILING_WAIVED_STYLES.
+ *
+ * This returns the whole decision rather than only the tightening it used to,
+ * because both outcomes now need saying, and because the export and the UI
+ * read the SAME call: a second derivation is how the screen ends up reporting
+ * a ceiling the limiter was never given.
  */
-export function presetTpTightening(p: LouiPreset): TpCeilingDecision | null {
-  const d = applyTpCeiling(num(p, 'limiter', 'ceilingDbtp', -1),
-                           num(p, 'limiter', 'targetLufs', -14));
-  return d.tightenedFrom === null ? null : d;
+export function presetTpDecision(p: LouiPreset): TpCeilingDecision {
+  return applyTpCeiling(num(p, 'limiter', 'ceilingDbtp', -1),
+                        num(p, 'limiter', 'targetLufs', -14),
+                        STYLE_BY_ID[p.id]);
 }
 
 export function louiPresetToMasteringOptions(p: LouiPreset): PresetMasteringOptions {
@@ -81,8 +88,9 @@ export function louiPresetToMasteringOptions(p: LouiPreset): PresetMasteringOpti
   // A preset carries its own ceiling, and a preset is just data — nothing
   // stopped one pairing a hot target with a loose ceiling.  The rule holds it
   // to whichever is stricter, so the louder presets cannot opt out of the
-  // headroom their own loudness requires.
-  const targetTp = applyTpCeiling(num(p, 'limiter', 'ceilingDbtp', -1), targetLufs).tp;
+  // headroom their own loudness requires — except the one style whose whole
+  // point is the loudness, which `presetTpDecision` waives by name.
+  const targetTp = presetTpDecision(p).tp;
   return {
     style: STYLE_BY_ID[p.id] ?? 'balanced',
     targetLufs,

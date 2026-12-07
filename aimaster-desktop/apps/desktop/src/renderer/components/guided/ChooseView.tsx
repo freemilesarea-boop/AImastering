@@ -10,7 +10,7 @@
 //              EXCEPT KPOP Loud (already aggressive) → limiter only.
 import React, { useCallback, useState } from 'react';
 import type { MasteringStyle, LimiterStrength } from '@aimaster/shared-types';
-import { applyTpCeiling, describeTpCeiling } from '@aimaster/shared-types';
+import { applyTpCeiling, describeTpCeiling, describeTpWaiver } from '@aimaster/shared-types';
 import { useAppStore } from '../../stores/appStore.js';
 import { useAudioStore } from '../../stores/audioStore.js';
 import StyleCard from './StyleCard.js';
@@ -67,14 +67,15 @@ export default function ChooseView({ onBack }: Props) {
 
     // The ceiling comes LAST, from the final target.  It used to be chosen up
     // there with the style, before this +1 LU, so Balanced on a -14 platform
-    // became a -13 LUFS master still carrying a -1.0 dBTP ceiling.  And
-    // KPOP LOUD shipped -0.8 dBTP at -9 LUFS — looser than the baseline while
-    // five LU past the point where Spotify asks for more headroom, into lossy
-    // delivery.  `applyTpCeiling` reports what it changed so the user hears
-    // about it instead of finding out from a distorted encode.
-    const tp = applyTpCeiling(requestedTp, targetLufs);
+    // became a -13 LUFS master still carrying a -1.0 dBTP ceiling.
+    //
+    // The style is passed because KPOP LOUD is waived: it keeps -0.8 dBTP at
+    // -9 LUFS, against the spec and with the chart, on the measurement in
+    // TP_CEILING_WAIVED_STYLES.  Either way the user is told which happened —
+    // tightened, or waived with the risk named.
+    const tp = applyTpCeiling(requestedTp, targetLufs, style);
     const targetTp = tp.tp;
-    const tpNote = describeTpCeiling(tp);
+    const tpNote = describeTpCeiling(tp) ?? describeTpWaiver(tp);
 
     updateOptions({
       style: style as MasteringStyle,
@@ -83,7 +84,9 @@ export default function ChooseView({ onBack }: Props) {
       limiterStrength,
       quickPreset: undefined,
     });
-    if (tpNote) notify(tpNote, 'info');
+    // A tightening is information — the app did the safe thing.  A waiver is a
+    // warning: the app did the thing the user asked for and it carries a risk.
+    if (tpNote) notify(tpNote, tp.waivedCeiling === null ? 'info' : 'warning');
     setPage('mastering');
   }, [style, intensity, target, updateOptions, setPage, notify]);
 

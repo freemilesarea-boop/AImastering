@@ -39,6 +39,16 @@ export interface RustRenderOptions {
   targetLufs?: number;
   /** True-peak ceiling (dBTP) — enforced by the chain limiter. */
   targetTp?: number;
+  /**
+   * The mastering style, for the ceiling rule's waiver list ONLY.
+   *
+   * Nothing else in this function reads it, which is why it is documented as
+   * narrowly as it is: it exists because the clamp below is the last thing
+   * that touches `targetTp` before the limiter sees it, and a clamp that does
+   * not know about the waiver silently overrides it.  Omitting it means "no
+   * waiver" — the safe direction.
+   */
+  style?: string;
   /** Max upward loudness gain (dB).  Default +12. */
   maxBoostDb?: number;
   onProgress?: (frac: number) => void;
@@ -145,8 +155,13 @@ export async function processAudioFileRust(
       // Defence in depth: the renderer already applies this rule, but a bare
       // `?? -1` here would hand a hot target the baseline ceiling if anything
       // ever called this path directly.
+      //
+      // The style goes in because this clamp runs AFTER the renderer's, so
+      // without it a waived style would be clamped here regardless of what
+      // the UI decided and told the user — the screen would promise -0.8 and
+      // the limiter would deliver -2.0, with nothing anywhere saying so.
       targetTp: applyTpCeiling(options.targetTp ?? tpCeilingFor(options.targetLufs!),
-                               options.targetLufs!).tp,
+                               options.targetLufs!, options.style).tp,
       ...(options.maxBoostDb !== undefined ? { maxBoostDb: options.maxBoostDb } : {}),
     }, 512, options.onProgress);
     outL = r.left; outR = r.right; metrics = r.metrics;

@@ -35,8 +35,8 @@ import {
 import { toFileUrl } from '../utils/fileUrl.js';
 import { LouiPresetSlideOver } from '../components/product/LouiPresetSlideOver.js';
 import { getPreset, DEFAULT_PRESET_ID } from '../audio/presets/loui-presets.js';
-import { describeTpCeiling } from '@aimaster/shared-types';
-import { louiPresetToMasteringOptions, presetTpTightening } from '../audio/presets/preset-to-options.js';
+import { describeTpCeiling, describeTpWaiver } from '@aimaster/shared-types';
+import { louiPresetToMasteringOptions, presetTpDecision } from '../audio/presets/preset-to-options.js';
 import { getLastUsedPreset, setLastUsedPreset } from '../audio/presets/preset-storage.js';
 import { LouiHomeHero } from '../components/home/LouiHomeHero.js';
 import AlbumPanel from '../components/AlbumPanel.js';
@@ -996,12 +996,12 @@ export default function HomePage() {
     setLastUsedPreset(id);
     const o = louiPresetToMasteringOptions(preset);
     // The preset's ceiling may have been held to what its own loudness
-    // requires.  Say so rather than changing an export setting in silence.
-    const tightened = presetTpTightening(preset);
-    if (tightened) {
-      const note = describeTpCeiling(tightened);
-      if (note) notify(note, 'info');
-    }
+    // requires, or deliberately left loose because its style is waived.  Say
+    // which rather than changing — or not changing — an export setting in
+    // silence.
+    const tp = presetTpDecision(preset);
+    const note = describeTpCeiling(tp) ?? describeTpWaiver(tp);
+    if (note) notify(note, tp.waivedCeiling === null ? 'info' : 'warning');
     updateOptions({
       style:           o.style,
       targetLufs:      o.targetLufs,

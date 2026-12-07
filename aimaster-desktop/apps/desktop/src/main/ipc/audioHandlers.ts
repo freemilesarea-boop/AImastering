@@ -456,6 +456,8 @@ export function registerAudioHandlers(ipc: IpcMain, win: BrowserWindow | null): 
         // Two-pass loudness-normalize toward the same target the UI requests.
         ...(typeof options?.targetLufs === 'number' ? { targetLufs: options.targetLufs } : {}),
         ...(typeof options?.targetTp === 'number' ? { targetTp: options.targetTp } : {}),
+        // For the ceiling rule's waiver list — see RustRenderOptions.style.
+        ...(typeof options?.style === 'string' ? { style: options.style } : {}),
       });
       await encodePreviewMp3(wavTempPath, mp3Path);
       return {
