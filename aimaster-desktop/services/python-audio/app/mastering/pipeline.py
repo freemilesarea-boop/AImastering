@@ -43,6 +43,21 @@ from app.utils.ffmpeg_wrapper import (
 )
 from app.utils.audio_io import analyze_waveform, waveform_stats_to_dict
 from app.utils.isp_safety import apply_isp_safety
+
+# How far under the requested ceiling every `alimiter` in this module aims.
+#
+# ffmpeg's alimiter is not oversampled: it clips the SAMPLE peak, and the
+# inter-sample peak an ITU BS.1770 meter reports sits above that -- 0.45 to
+# 0.62 dB above it, measured on real material through this pipeline.  So an
+# alimiter asked for exactly the ceiling delivers a master over the ceiling.
+#
+# The margin is not the guarantee; `apply_isp_safety` is, because it measures.
+# This only keeps the static down-gain that pass applies small enough not to
+# be audible.  It was written out as `target_tp - 0.3` in the main limiter and
+# omitted entirely in the final tonal guard, which is how a -0.8 dBTP request
+# shipped at -0.18: the guard boosted the low end, re-limited at the raw
+# ceiling, and nothing re-measured true peak afterwards.
+ALIMITER_ISP_MARGIN_DB = 0.3
 from app.utils.waveform_image import (
     generate_waveform_png,
     generate_waveform_dual_png,
@@ -295,7 +310,9 @@ def _build_tonal_correction_chain(
     #   cut, no limiter: LOW dropped only at the EQ centre band → ratio fixes
     has_boost = any(float(a.get("gainDb", 0.0)) > 0 for a in applied)
     if parts and has_boost:
-        lim_out = 10.0 ** (target_tp / 20.0)
+        # Same margin as the main limiter.  This aimed at the raw ceiling, which
+        # on a boost put the output over it with no pass left to notice.
+        lim_out = 10.0 ** ((target_tp - ALIMITER_ISP_MARGIN_DB) / 20.0)
         parts.append(
             f"alimiter=level_in=1.0:level_out=1:limit={lim_out:.6f}"
             f":attack=5.0:release=80.0:asc=0:level=disabled"
@@ -357,6 +374,7 @@ def _apply_final_tonal_guard(
     pipeline_warnings: list[dict[str, str]],
     pre_report: dict[str, Any],
     loudness_policy_reason: str | None = None,
+    skip_isp_safety: bool = False,
 ) -> dict[str, Any]:
     """Run the final tonal-balance correction pass if needed.
 
@@ -393,6 +411,46 @@ def _apply_final_tonal_guard(
             if os.path.exists(tmp): os.unlink(tmp)
         except OSError: pass
         return pre_report
+
+    # ── Restore the true-peak guarantee this pass just invalidated ─────────
+    #
+    # `run_pipeline` measures the inter-sample peak and pulls the file down to
+    # the ceiling -- and then calls this function, which renders the file
+    # again through a boost and a non-oversampled limiter.  Everything that
+    # pass established was stale the moment the replace above succeeded, and
+    # nothing downstream looked again: a -0.8 dBTP request measured -0.18 and
+    # -0.35 dBTP on two real renders, over the ceiling by 0.45 to 0.62 dB.
+    #
+    # It is re-run HERE rather than after the call site because this is the
+    # function that broke it.  A guarantee restored by the caller is a
+    # guarantee the next caller forgets.
+    if skip_isp_safety:
+        log("INFO", "[final-guard] ISP re-check skipped (fast mode)")
+    else:
+        try:
+            isp_gain = apply_isp_safety(output_path, ceiling_dbtp=target_tp,
+                                        headroom_db=0.1)
+        except Exception as exc:                                  # noqa: BLE001
+            isp_gain = None
+            log("WARN", f"[final-guard] ISP re-check failed: {exc}")
+        if isp_gain is None:
+            # Same reasoning as the pipeline's own branch: a safety device that
+            # did not run is not a line for the log file.  The user is about to
+            # upload this.
+            pipeline_warnings.append({
+                "code": "ISP_SAFETY_UNAVAILABLE",
+                "level": "warning",
+                "userMessage": (
+                    "톤 보정 후 인터샘플 피크 안전장치를 실행하지 못했습니다 — "
+                    f"출력 트루 피크가 한계({target_tp:.1f} dBTP)를 넘었을 수 "
+                    "있습니다. 스트리밍 플랫폼에 올리기 전에 확인하세요."
+                ),
+            })
+            log("WARN", "[final-guard] true peak is not guaranteed after correction")
+        elif abs(isp_gain) > 0.01:
+            pipeline_stages["finalGuardIspCorrectionDb"] = round(float(isp_gain), 3)
+            applied_corrections.append(f"final-guard ISP safety ({isp_gain:+.2f} dB)")
+            log("INFO", f"[final-guard] ISP re-check applied {isp_gain:+.2f} dB")
 
     # Append a human-readable correction line (UI shows it in the chain badge)
     summary_bits = []
@@ -984,7 +1042,7 @@ def run_pipeline(
                            original=lim_input_gain_db, clamped=limiter_input_gain_clamp)
             lim_input_gain_db = float(limiter_input_gain_clamp)
         lim_in_lin  = 10.0 ** (lim_input_gain_db / 20.0)
-        safe_ceiling = target_tp - 0.3
+        safe_ceiling = target_tp - ALIMITER_ISP_MARGIN_DB
         lim_out_lin = 10.0 ** (safe_ceiling / 20.0)
 
         # v3.3 — corrected gain staging order:
@@ -1632,6 +1690,7 @@ def run_pipeline(
                     pipeline_warnings=pipeline_warnings,
                     pre_report=gain_staging_report,
                     loudness_policy_reason=loudness_policy_reason,
+                    skip_isp_safety=skip_isp_safety,
                 )
             except Exception as exc:
                 log("WARN", f"[pipeline] final tonal guard failed: {exc}")
