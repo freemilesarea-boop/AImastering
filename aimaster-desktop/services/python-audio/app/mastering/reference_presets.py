@@ -53,14 +53,42 @@ correction is skipped — and a wrong one costs 4 dB of misplaced bass.  The
 measured five-band target that CAN speak for `sub` is the builtin reference
 profile, which is per-track rather than per-genre; see app/profiling/builtin.py.
 
-WHAT THIS CONVERSION DOES NOT FIX.  The `pres` and `air` numbers were already
-8–10 dB hotter than real chart masters measure, so on real material all eight
-presets pin the clamp in those two bands — +2.00 dB presence (the protection
-cap) and +4.00 dB air, identically, for every genre.  18 of their 32 live cells
-are pinned.  That is a pre-existing defect, not one the band split introduced,
-and it is left exactly as it was rather than quietly re-tuned here: see
-tests/test_reference_presets_bands.py, which measures it and fails if it
-silently changes.
+AND THE ANCHOR IS MEASURED NOW TOO.  Carrying the numbers across the band
+split left a defect that predated it: `pres` and `air` were 8–10 dB hotter than
+real masters measure, so on real material all eight presets pinned the clamp in
+those two bands — +2.00 dB presence (the protection cap) and +4.00 dB air,
+identically, for every genre.  18 of 32 live cells pinned.  Eight genre presets
+that behave the same way in the top two bands are one preset wearing eight
+labels.
+
+A preset's band numbers are two claims in one: a SHAPE (how this genre differs)
+and an ANCHOR (what absolute energy counts as normal).  The shape is the
+preset's own and nobody measured anything better.  The anchor was never
+measured at all.  So every preset keeps its exact offsets and the whole set
+slides until `streaming_safe` — the one described as always-applicable, the
+conservative default — lands on the chart median:
+
+    low  +3.72    mid  -1.99    pres  -10.72    air  -8.39
+
+That gives a property worth having and worth testing: ON CHART-SHAPED MATERIAL
+`streaming_safe` ASKS FOR NOTHING. +0.00 dB in every band. The conservative
+default leaves an averagely-mastered track alone, which is what conservative
+should mean, and every other preset is a stated distance from that point.
+
+Pinned cells: 18 of 32 → 4 of 32.  The four that remain are genre claims
+rather than a broken anchor — edm_loud and hiphop_punchy want 4 dB more bass
+than a chart median, jazz_natural 4 dB less, acoustic_warm the full presence
+allowance — and the asks per band went from 6/4/1/1 distinct values to 6/4/5/4.
+`pres` and `air` tell the presets apart again.
+
+An alternative anchor, centring the set's MEAN on the chart, pins 3 of 32
+rather than 4.  It was not chosen: it re-centres the presets instead of sliding
+them, so `streaming_safe` would ask for -0.75/-0.25/0.00/-0.25 on material it
+should pass through, and one fewer pinned cell does not buy that.
+
+Still not re-measured per genre: the SHAPES.  They remain the original
+hand-tuned deviations, and `sub` remains unclaimed for the reason above.  See
+tests/test_reference_presets_bands.py.
 """
 from __future__ import annotations
 
@@ -81,7 +109,7 @@ REFERENCE_PRESETS: dict[str, dict[str, Any]] = {
         "targetLufs":     -9.5,
         "targetTruePeak": -1.0,
         "targetLra":      4.0,
-        "targetBands":    {"low": -17.1, "mid": -14.3, "pres": -13.4, "air": -27.2},
+        "targetBands":    {"low": -13.38, "mid": -16.29, "pres": -24.12, "air": -35.59},
         "targetStereoWidth": 0.45,
         "targetCrestDb":  7.0,
         "sourceReferencePath": "preset:kpop_modern",
@@ -93,7 +121,7 @@ REFERENCE_PRESETS: dict[str, dict[str, Any]] = {
         "targetLufs":     -8.5,
         "targetTruePeak": -1.0,
         "targetLra":      3.5,
-        "targetBands":    {"low": -15.1, "mid": -15.3, "pres": -14.4, "air": -26.2},
+        "targetBands":    {"low": -11.38, "mid": -17.29, "pres": -25.12, "air": -34.59},
         "targetStereoWidth": 0.50,
         "targetCrestDb":  6.5,
         "sourceReferencePath": "preset:edm_loud",
@@ -105,7 +133,7 @@ REFERENCE_PRESETS: dict[str, dict[str, Any]] = {
         "targetLufs":     -12.0,
         "targetTruePeak": -1.0,
         "targetLra":      7.0,
-        "targetBands":    {"low": -19.1, "mid": -15.3, "pres": -11.4, "air": -27.2},
+        "targetBands":    {"low": -15.38, "mid": -17.29, "pres": -22.12, "air": -35.59},
         "targetStereoWidth": 0.35,
         "targetCrestDb":  10.0,
         "sourceReferencePath": "preset:pop_ballad",
@@ -117,7 +145,7 @@ REFERENCE_PRESETS: dict[str, dict[str, Any]] = {
         "targetLufs":     -10.0,
         "targetTruePeak": -1.0,
         "targetLra":      5.0,
-        "targetBands":    {"low": -18.1, "mid": -13.3, "pres": -11.4, "air": -25.2},
+        "targetBands":    {"low": -14.38, "mid": -15.29, "pres": -22.12, "air": -33.59},
         "targetStereoWidth": 0.40,
         "targetCrestDb":  8.0,
         "sourceReferencePath": "preset:rock_modern",
@@ -129,7 +157,7 @@ REFERENCE_PRESETS: dict[str, dict[str, Any]] = {
         "targetLufs":     -9.0,
         "targetTruePeak": -1.0,
         "targetLra":      4.5,
-        "targetBands":    {"low": -14.1, "mid": -16.3, "pres": -12.4, "air": -28.2},
+        "targetBands":    {"low": -10.38, "mid": -18.29, "pres": -23.12, "air": -36.59},
         "targetStereoWidth": 0.40,
         "targetCrestDb":  7.5,
         "sourceReferencePath": "preset:hiphop_punchy",
@@ -141,7 +169,7 @@ REFERENCE_PRESETS: dict[str, dict[str, Any]] = {
         "targetLufs":     -14.0,
         "targetTruePeak": -1.5,
         "targetLra":      9.0,
-        "targetBands":    {"low": -21.1, "mid": -14.3, "pres": -10.4, "air": -26.2},
+        "targetBands":    {"low": -17.38, "mid": -16.29, "pres": -21.12, "air": -34.59},
         "targetStereoWidth": 0.30,
         "targetCrestDb":  12.0,
         "sourceReferencePath": "preset:acoustic_warm",
@@ -153,7 +181,7 @@ REFERENCE_PRESETS: dict[str, dict[str, Any]] = {
         "targetLufs":     -16.0,
         "targetTruePeak": -2.0,
         "targetLra":      12.0,
-        "targetBands":    {"low": -23.1, "mid": -16.3, "pres": -13.4, "air": -28.2},
+        "targetBands":    {"low": -19.38, "mid": -18.29, "pres": -24.12, "air": -36.59},
         "targetStereoWidth": 0.30,
         "targetCrestDb":  14.0,
         "sourceReferencePath": "preset:jazz_natural",
@@ -165,7 +193,7 @@ REFERENCE_PRESETS: dict[str, dict[str, Any]] = {
         "targetLufs":     -14.0,
         "targetTruePeak": -1.0,
         "targetLra":      8.0,
-        "targetBands":    {"low": -19.1, "mid": -15.3, "pres": -12.4, "air": -27.2},
+        "targetBands":    {"low": -15.38, "mid": -17.29, "pres": -23.12, "air": -35.59},
         "targetStereoWidth": 0.35,
         "targetCrestDb":  10.0,
         "sourceReferencePath": "preset:streaming_safe",

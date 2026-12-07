@@ -144,31 +144,76 @@ def test_every_named_band_produces_a_correction(preset_key: str) -> None:
     )
 
 
-def test_the_upper_two_bands_are_pinned_for_every_preset() -> None:
+def test_the_conservative_default_asks_for_nothing_on_average_material() -> None:
     """
-    A measurement of a defect, recorded so it cannot improve or rot unnoticed.
+    The property the re-anchoring was done for, and the reason to prefer it.
 
-    `pres` and `air` targets were written 8-10 dB hotter than real masters
-    measure, so on real material the loop asks for the maximum in both bands
-    for every preset -- which means eight genre presets behave identically up
-    there.  The band split did not cause this and this commit does not fix it.
-    If someone re-grounds those numbers, this test fails and they have to say
-    so; if someone widens the clamp, it fails too.
+    `streaming_safe` is the always-applicable preset, so on a track that is
+    already shaped like the average commercial master it should do nothing.
+    That was not true: it asked -3.72 low, +1.99 mid, +2.00 presence and
+    +4.00 air -- the last two pinned at the clamp -- because the anchor had
+    never been measured.  It is the anchor the whole set is slid to, so if this
+    fails the set has drifted off measurement again.
+    """
+    out = derive_eq_correction(
+        _chart_profile(), {"targetBands": REFERENCE_PRESETS["streaming_safe"]["targetBands"]}
+    )
+    for band, ask in out.items():
+        assert ask == pytest.approx(0.0, abs=0.01), (
+            f"streaming_safe asks {ask:+.2f} dB of {band} on chart-median "
+            "material; the conservative default should pass it through"
+        )
+
+
+def test_the_clamp_is_no_longer_doing_the_deciding() -> None:
+    """
+    Eight presets that all pin the clamp are one preset with eight labels.
+
+    Before the anchor was measured, 18 of 32 live cells sat exactly on the
+    +-4 dB clamp (or the +2 dB presence cap) on real material.  A ceiling is
+    not a target: a preset whose ask is clipped is not expressing a preference,
+    it is expressing the clamp.  A handful of pinned cells is fine and real --
+    EDM wanting 4 dB more bass than a chart median is a genre claim -- so this
+    holds the count down rather than to zero.
     """
     prof = _chart_profile()
     pinned: list[str] = []
     for key, preset in REFERENCE_PRESETS.items():
         out = derive_eq_correction(prof, {"targetBands": preset["targetBands"]})
-        assert out[PRESENCE_PROTECTION_KEY] == pytest.approx(PRESENCE_MAX_BOOST_DB), (
-            f"{key}: presence asks {out[PRESENCE_PROTECTION_KEY]:+.2f} dB, "
-            f"no longer pinned at the +{PRESENCE_MAX_BOOST_DB} protection cap"
+        for band, ask in out.items():
+            cap = (PRESENCE_MAX_BOOST_DB if band == PRESENCE_PROTECTION_KEY
+                   else MAX_BAND_CORRECTION_DB)
+            if abs(ask - cap) < 1e-9 or abs(ask + MAX_BAND_CORRECTION_DB) < 1e-9:
+                pinned.append(f"{key}.{band}")
+
+    total = sum(len(p["targetBands"]) for p in REFERENCE_PRESETS.values())
+    assert len(pinned) <= 6, (
+        f"{len(pinned)} of {total} cells are pinned at the clamp: {pinned}. "
+        "Above a handful, the clamp is choosing the correction rather than the "
+        "preset, and the anchor needs re-measuring."
+    )
+
+
+def test_the_upper_bands_tell_the_presets_apart_again() -> None:
+    """
+    The failure the re-anchoring fixed, stated as what it produced.
+
+    With the old anchor, `pres` had ONE distinct ask across all eight presets
+    and `air` had one: 2.00 and 4.00, the caps.  Genre meant nothing above
+    1.1 kHz.  The counts now are low 6, mid 4, pres 5, air 4.
+    """
+    prof = _chart_profile()
+    distinct: dict[str, set[float]] = {}
+    for preset in REFERENCE_PRESETS.values():
+        out = derive_eq_correction(prof, {"targetBands": preset["targetBands"]})
+        for band, ask in out.items():
+            distinct.setdefault(band, set()).add(round(ask, 2))
+    for band in ("pres", "air"):
+        assert len(distinct[band]) >= 4, (
+            f"{band} has {len(distinct[band])} distinct asks across eight "
+            f"presets ({sorted(distinct[band])}) -- it has stopped "
+            "distinguishing them"
         )
-        assert out["air"] == pytest.approx(MAX_BAND_CORRECTION_DB), (
-            f"{key}: air asks {out['air']:+.2f} dB, no longer pinned at "
-            f"+{MAX_BAND_CORRECTION_DB}"
-        )
-        pinned.append(key)
-    assert len(pinned) == len(REFERENCE_PRESETS)
 
 
 def test_the_lower_bands_still_tell_the_presets_apart() -> None:
