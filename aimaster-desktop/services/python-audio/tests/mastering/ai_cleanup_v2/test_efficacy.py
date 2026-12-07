@@ -56,17 +56,53 @@ assertion here was checked against a deliberate break:
     mask * 0.45, floor 0.1 (over-subtract) -> test_measured_benefit_stays_
                                               inside_the_pinned_range fails
 
-The second one fails for a reason worth writing down: over-attenuation made the
-file score BETTER than 0.5 dB, not worse.  RMS distance to a clean original
-rewards DELETING a damaged band, because a band that is absent is closer to the
-original in an RMS sense than a band the codec rebuilt wrongly.  So this metric
-cannot tell "removed the artefact" from "removed the air", and a large
-improvement here is a red flag rather than a win -- which is the whole reason
-the upper bound exists and why it must not be widened to make a change pass.
+The second one fails because over-attenuation made the file score BETTER than
+0.5 dB -- +0.51 at gentle, +0.65 at balanced -- so a bigger number here is not
+necessarily a better master, which is why the upper bound exists and must not
+be widened to make a change pass.
 
-The consequence: these assertions bound the module from both sides without ever
-establishing that it helps a listener.  That question needs ears on labelled
-material; no residual norm substitutes for it.
+HOW FAR THAT GOES, measured rather than reasoned about.  An earlier version of
+this paragraph said the metric "rewards DELETING a damaged band" on the
+arithmetic that an absent band leaves residual |clean| while a wrongly-rebuilt
+one leaves ~sqrt(2)*|clean|, 3 dB worse.  That arithmetic is right and the
+conclusion drawn from it was not.  Measured on this bed:
+
+    zero everything above 16 kHz        the metric gets WORSE by 3.80 dB
+    zero everything above 10 kHz        WORSE by 6.67 dB
+    flat cut above 8 kHz, best depth    BETTER by only 0.09 dB (at 0.5 dB cut)
+    wet_ratio pushed to 1.0             WORSE by 0.05 (gentle), 0.23 (balanced)
+
+So deletion does not win, and nothing reachable through `process_audio`'s own
+arguments wins either.  The +0.51 dB break needed the mask's spectral FLOOR
+edited from 0.80 to 0.10 inside spectral_mask.py -- a frequency- and
+time-selective over-subtraction that no public parameter can ask for.  The
+exploit is real and it is not a trap a tuning change falls into by accident.
+
+WHAT A RESIDUAL NORM GENUINELY CANNOT SEE is a different question from
+exploitability, and it is the one that mattered.  "Closer in RMS" and "right
+energy in each band" are not the same measurement, and this module moves them
+in OPPOSITE directions.  Adding the per-band measurement below
+(`spectral_band_error`, third-octave, same alignment and gain match):
+
+    damaged, no cleanup        band error 2.45 dB
+    gentle                     2.50   (+0.05)   residual improved 0.06
+    balanced                   2.56   (+0.11)   residual improved 0.08
+    gentle   wet_ratio 1.0     2.68   (+0.23)   residual improved -0.05
+    balanced wet_ratio 1.0     2.77   (+0.32)   residual improved -0.23
+
+Every setting makes per-band energy LESS accurate, monotonically with how much
+processing is applied, and the tenth of a decibel of residual improvement is
+bought with it.  That is the answer to "does ai_cleanup_v2 help": it does
+something measurable, and measured spectrally the something points the wrong
+way.  Ten mechanical tests and a residual norm could not say that; two numbers
+instead of one can.
+
+WHAT THIS STILL CANNOT TEST, and why that is not a gap this file can close.
+MP3 damage is not the artefact the module exists for.  The "AI texture" comes
+from the generator's neural codec or vocoder, upstream of any MP3 stage, and a
+generated track HAS no clean original to measure against -- the generator's
+output is the original.  So efficacy against generative artefacts is not
+measurable by construction, here or anywhere, and needs labelled material.
 """
 from __future__ import annotations
 
@@ -159,6 +195,57 @@ def _err_db(clean: np.ndarray, x: np.ndarray) -> float:
     return 20 * np.log10(float(np.sqrt(np.mean(res ** 2))) + 1e-30)
 
 
+# ── The second measurement: is the energy in each band right? ───────────────
+#
+# Third-octave centres, 25 Hz to 20 kHz, the same grid the shipped reference
+# profiles use.  Fine enough that losing 16-20 kHz cannot hide inside an
+# average of the top octave.
+_THIRD_OCT = [25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400,
+              500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000,
+              6300, 8000, 10000, 12500, 16000, 20000]
+
+# A band this far under the loudest one holds nothing a listener can miss, so
+# including it only adds numerical noise.
+_BAND_FLOOR_REL_DB = -70.0
+
+
+def _band_energies_db(x: np.ndarray, sr: int) -> dict[float, float]:
+    n = len(x)
+    spec = np.fft.rfft(x)
+    freqs = np.fft.rfftfreq(n, 1.0 / sr)
+    out: dict[float, float] = {}
+    for centre in _THIRD_OCT:
+        lo, hi = centre / 2 ** (1 / 6), centre * 2 ** (1 / 6)
+        m = (freqs >= lo) & (freqs < hi)
+        if not m.any():
+            continue
+        out[centre] = 10 * np.log10(float(np.sum(np.abs(spec[m]) ** 2)) + 1e-30)
+    return out
+
+
+def spectral_band_error(clean: np.ndarray, x: np.ndarray, sr: int = SR) -> float:
+    """
+    RMS of the per-band energy error in dB, after the same alignment and gain
+    match `_err_db` uses, so a level difference does not register as a
+    spectral one.
+
+    SIGNED ERROR, NOT JUST DEFICIT.  The first version of this counted only
+    energy the output was MISSING, on the reasoning that the chain can only
+    subtract.  The measurement refused that: over-subtracting the mask moved
+    the worst band deficit by +0.26 dB and the worst EXCESS by +4.76 dB,
+    because the optimal global gain match lifts everything to compensate for
+    what was taken out, so removing high-frequency content shows up as the
+    midrange being too loud.  A deficit-only metric is blind to exactly the
+    case it was written for.
+    """
+    a, b = _align(clean, x)
+    g = float(np.dot(a, b) / (np.dot(a, a) + 1e-20))
+    ref, got = _band_energies_db(a * g, sr), _band_energies_db(b, sr)
+    peak = max(ref.values())
+    errs = [ref[c] - got[c] for c in ref if ref[c] >= peak + _BAND_FLOOR_REL_DB]
+    return float(np.sqrt(np.mean(np.square(errs)))) if errs else 0.0
+
+
 @pytest.fixture(scope="module")
 def damaged(tmp_path_factory):
     """Clean bed, and the same bed round-tripped through MP3 192 kbps."""
@@ -241,3 +328,106 @@ def test_the_chain_is_not_a_no_op(damaged, strength):
         "level of doing nothing at all. Either the chain stopped acting or it "
         "is now taking as much music as artefact."
     )
+
+
+# ── What the residual norm could not say ────────────────────────────────────
+
+def _band_error_delta(clean_mono, dmg, sr, strength: str, wet=None) -> tuple[float, float]:
+    """(residual improvement dB, band-error increase dB) for one setting."""
+    res = process_audio(dmg, sr, strength=strength, wet_ratio=wet,
+                        reconstruction=True, retry=True)
+    assert getattr(res, "bypassed", False) is False, (
+        f"{strength}/wet={wet} bypassed itself "
+        f"({getattr(res, 'bypass_reason', None)})"
+    )
+    cleaned = np.asarray(res.cleaned)
+    cleaned = cleaned.mean(axis=1) if cleaned.ndim > 1 else cleaned
+    dmg_mono = dmg.mean(axis=1)
+    return (_err_db(clean_mono, dmg_mono) - _err_db(clean_mono, cleaned),
+            spectral_band_error(clean_mono, cleaned, sr)
+            - spectral_band_error(clean_mono, dmg_mono, sr))
+
+
+@pytest.mark.parametrize("strength", ["gentle", "balanced"])
+def test_the_spectrum_gets_less_accurate_not_more(damaged, strength):
+    """
+    The finding the residual norm hid, pinned as a measurement.
+
+    Band energy error goes 2.45 dB -> 2.50 (gentle) -> 2.56 (balanced): every
+    setting is WORSE than doing nothing, and the tenth of a decibel of
+    residual improvement is bought with it.  This is not a quality gate, it is
+    a record: if a change makes the module actually restore energy, the delta
+    goes negative and this fails, which is the point -- the pin moves
+    deliberately, with new numbers.
+    """
+    clean_mono, dmg, sr = damaged
+    _, band_delta = _band_error_delta(clean_mono, dmg, sr, strength)
+    assert band_delta > 0.0, (
+        f"{strength} IMPROVED per-band accuracy by {-band_delta:.3f} dB. That "
+        "would be the module doing its job for the first time -- re-measure "
+        "and update the pin rather than deleting this test."
+    )
+    assert band_delta < 0.25, (
+        f"{strength} degraded per-band accuracy by {band_delta:.3f} dB, past "
+        "the 0.25 dB pinned here (measured 0.05 and 0.11). It is taking more "
+        "spectrum than it was."
+    )
+
+
+@pytest.mark.parametrize("strength", ["gentle", "balanced"])
+def test_a_residual_gain_cannot_be_bought_with_spectral_error(damaged, strength):
+    """
+    The guard the single metric could not provide.
+
+    Editing the mask's spectral floor from 0.80 to 0.10 makes the residual
+    metric report +0.51 dB (gentle) and +0.65 (balanced) -- past the pinned
+    ceiling -- while per-band error degrades by 0.66 and 0.87 dB.  The old
+    file caught that only through its upper bound, which also fires on a
+    genuine improvement and so cannot tell the two apart.  This can: a real
+    restoration improves both numbers, an over-subtraction trades one for the
+    other.
+    """
+    clean_mono, dmg, sr = damaged
+    residual_gain, band_delta = _band_error_delta(clean_mono, dmg, sr, strength)
+    if residual_gain > 0.20:
+        assert band_delta <= 0.0, (
+            f"{strength} improved the residual by {residual_gain:.3f} dB while "
+            f"making per-band energy {band_delta:.3f} dB WORSE. A residual win "
+            "that costs spectral accuracy is a subtraction wearing a "
+            "restoration's number."
+        )
+
+
+def test_more_processing_moves_the_spectrum_further_wrong(damaged):
+    """
+    Monotonic, which is what says the direction is structural.
+
+    A module that removed artefact and left music would degrade band accuracy
+    less as it worked harder, or at least not more.  This one degrades more:
+    gentle +0.05 -> wet 0.5 +0.11 -> wet 1.0 +0.23, and balanced +0.11 ->
+    +0.15 -> +0.32, while the residual improvement goes 0.06 -> 0.08 -> -0.05.
+    More processing, less accurate spectrum, and past a point not even a better
+    residual.
+    """
+    clean_mono, dmg, sr = damaged
+    for strength in ("gentle", "balanced"):
+        deltas = [_band_error_delta(clean_mono, dmg, sr, strength, wet)[1]
+                  for wet in (None, 0.5, 1.0)]
+        assert deltas == sorted(deltas), (
+            f"{strength}: band error no longer grows with wet_ratio "
+            f"({[round(d, 3) for d in deltas]}). Either the chain changed "
+            "shape or the blend stopped scaling what it does."
+        )
+        assert deltas[-1] > deltas[0], (
+            f"{strength}: full wet ({deltas[-1]:+.3f}) is no worse than the "
+            f"preset default ({deltas[0]:+.3f})"
+        )
+
+    # And full wet stops buying even a residual improvement.
+    for strength in ("gentle", "balanced"):
+        full_gain, _ = _band_error_delta(clean_mono, dmg, sr, strength, 1.0)
+        assert full_gain < 0.02, (
+            f"{strength} at wet_ratio 1.0 now improves the residual by "
+            f"{full_gain:+.3f} dB; it measured -0.05 and -0.23 (i.e. worse "
+            "than no cleanup at all)"
+        )
