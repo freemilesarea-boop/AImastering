@@ -2,18 +2,92 @@
   "$schema": "https://schemas.loui.studio/fixture/v1",
   "id": "ai-harsh-mix-01",
   "category": "ai-harsh-mix",
-  "name": "AI Generation Defect Pattern",
-  "version": "1.0.0",
-  "description": "Simulates a typical defective AI-generated mix: 3-5 kHz harshness peak, sub-50 Hz rumble, phasey stereo, narrow LRA, clipping. Tests whether the mastering chain RESCUES this input.",
+  "name": "AI Generation Defect Pattern (deliberate worst case)",
+  "version": "2.0.0",
+  "description": "Deliberate worst case, not a typical track: an AI-generated mix carrying every defect at once, used to test whether the mastering chain RESCUES such an input. Each measurement below is outside the range of 120 real catalogue tracks in the direction its defect names, and none of it is meant to be representative.\n\nMeasured on the generated WAV with app.profiling.extract_profile, against the catalogue median (120 tracks, 6 genres, MP3 192 kbps, same extractor). Band figures are the mean of the 1/3-octave dB values in each group (3-4 kHz = the 2500/3150/4000 Hz bins, 40-63 Hz = 40/50/63, midrange = 800/1000/1250), which is how the catalogue column was reduced — not a power sum:\n\n                          fixture   catalogue p50\n  integrated LUFS           -6.1       -12.3        hot bounce\n  true peak dBTP            -0.1        -1.23       clipped to the ceiling\n  LRA (LU)                   2.1         3.8        under the 2.5 LU brickwall threshold\n  crest dB                   4.8        12.7        packed\n  3-4 kHz vs 800-1250 Hz    -3.0       -13.3        above the brightest of the 120 (-6.0)\n  40-63 Hz vs 800-1250 Hz  +21.7       +16.8        rumble over a normal low end\n  correlationMean          -0.38         (none)      folds down worse than mono; negative\n                                                     means the mono sum loses energy. No\n                                                     catalogue figure was measured for this\n                                                     axis — the eight sibling fixtures run\n                                                     +0.13 to +1.00.\n\nWhat each declared param measurably does, taken stage by stage over the same bed:\n  bed alone                     3-4 kHz vs mid -13.4, 40-63 Hz vs mid +21.1, crest 15.1, corr +1.00\n  + subRumble  +12 dB @ 40 Hz   40-63 Hz band  +10.7 dB\n  + harshPeak  +14 dB @ 3.5 kHz 3-4 kHz band   +11.0 dB\n  + phaseyStereo 8 ms L delay   corr +1.00 -> -0.40, and nulls 62.5 Hz in the mono fold-down, which costs the 40-63 Hz band 9.1 dB of the rumble boost\n  + prePackedDynamics 4:1       crest 14.9 -> 6.5\n  + clippingDb -0.2             peak pinned at 0.977 (-0.2 dBFS), 2.2% of samples at the ceiling, crest 6.5 -> 4.8\n\nThe bed is a broadband mix (noise-bed, -3 dB/oct through a 500 Hz corner, plus tonal and transient layers) whose own 3-4 kHz balance lands at the catalogue median, -13.4 dB. That is the point of it: v1.0.0's bed was a 440 Hz sine, a 110 Hz bass and a 60 Hz kick, so the declared +8 dB at 3.5 kHz boosted a band that held nothing, the declared +6 dB at 40 Hz landed 0.4 dB BELOW the midrange where real tracks sit 16.8 dB above it, and the declared clip never engaged because the packed compressor peaked at 0.665 against a 0.977 threshold. Three of the five declared defects were absent from the audio. The bed now sits inside the catalogue's range, so every out-of-range number above is attributable to a declared defect rather than to the material.\n\nsectionGainsDb gives the take an arrangement: 3.5 dB of contrast across five sections, which is what makes LRA a small number instead of exactly 0.00 LU. _packed_compressor is memory-less, so it shapes crest and leaves section-level differences roughly intact; the narrow LRA is the arrangement's, the crest is the compressor's and the clipper's. v1.0.0 also declared phaseFlipBandHz, which the generator never applied; it is gone rather than implemented, because with an inter-channel delay already decorrelating that band, a sign flip on one channel changes neither the band-averaged mono energy nor the per-block correlation, and the extractor observes no phase. It was a defect no measurement could show.\n\ntests/test_fixture_ai_harsh_defects.py re-measures all of the above on the generated WAV, each param against a variant with that one param neutralised.",
   "source": {
     "type": "synthetic-recipe",
     "recipe": "ai-harsh-mix",
     "params": {
       "durationSec": 25,
-      "harshPeak": { "centerHz": 3500, "gainDb": 8.0, "q": 0.8 },
-      "subRumble": { "centerHz": 40, "gainDb": 6.0, "q": 0.5 },
-      "phaseyStereo": { "leftDelayMs": 8.0, "phaseFlipBandHz": [2500, 3500] },
-      "prePackedDynamics": { "compressorRatio": 8.0, "thresholdDb": -12, "makeupDb": 6 },
+      "bed": {
+        "tracks": [
+          {
+            "kind": "noise-bed",
+            "tiltDbPerOct": -3.0,
+            "pivotHz": 1000,
+            "hpfHz": 35,
+            "lpfHz": 500,
+            "gainDb": -20
+          },
+          {
+            "kind": "kick",
+            "freqHz": 42,
+            "rateHz": 2.0,
+            "decay": 0.09,
+            "gainDb": -14
+          },
+          {
+            "kind": "sub-bass",
+            "noteHz": [
+              41.2,
+              55.0,
+              41.2,
+              61.7
+            ],
+            "decay": 0.45,
+            "gainDb": -16
+          },
+          {
+            "kind": "synth-pad",
+            "chordHz": [
+              220,
+              277,
+              330
+            ],
+            "gainDb": -22
+          },
+          {
+            "kind": "soft-snare",
+            "rateHz": 2.0,
+            "centerHz": 250,
+            "gainDb": -10
+          },
+          {
+            "kind": "hi-hat",
+            "rateHz": 4.0,
+            "hpfHz": 6000,
+            "gainDb": -30
+          }
+        ],
+        "sectionGainsDb": [
+          -3.5,
+          -1.2,
+          0,
+          -2.0,
+          -0.5
+        ],
+        "sectionFadeSec": 0.3,
+        "trimDb": 0
+      },
+      "harshPeak": {
+        "centerHz": 3500,
+        "gainDb": 14.0,
+        "q": 1.0
+      },
+      "subRumble": {
+        "centerHz": 40,
+        "gainDb": 12.0,
+        "q": 0.5
+      },
+      "phaseyStereo": {
+        "leftDelayMs": 8.0
+      },
+      "prePackedDynamics": {
+        "compressorRatio": 4.0,
+        "thresholdDb": -12,
+        "makeupDb": 10
+      },
       "clippingDb": -0.2
     }
   },
@@ -22,8 +96,16 @@
     "sampleRate": 44100,
     "bitDepth": 24,
     "channels": 2,
-    "preMasterLufsI": -10,
-    "tags": ["ai-defect", "harsh", "phasey", "rumble", "rescue-test"]
+    "preMasterLufsI": -6.1,
+    "tags": [
+      "ai-defect",
+      "harsh",
+      "phasey",
+      "rumble",
+      "clipped",
+      "worst-case",
+      "rescue-test"
+    ]
   },
   "referenceMaster": {
     "available": false,

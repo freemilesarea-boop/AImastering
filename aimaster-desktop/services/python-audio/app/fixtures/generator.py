@@ -267,6 +267,50 @@ def _vocal_sibilance(params: dict[str, Any], dur: float, sr: int, rng: np.random
     return np.column_stack([sig, sig])
 
 
+def _noise_bed(params: dict[str, Any], dur: float, sr: int, rng: np.random.Generator) -> np.ndarray:
+    """
+    Broadband noise with a declared spectral shape.
+
+    Every other kind here is either a line spectrum (sines and their
+    partials) or noise with a rising one-pole tilt.  Neither can carry the
+    falling broadband floor real music has, and without such a floor a
+    band EQ in a recipe has nothing to act on: `ai-harsh-mix-01` declared
+    +8 dB at 3.5 kHz over a bed of three sines and moved the 3-4 kHz band
+    by nothing at all.
+
+    Shape = `tiltDbPerOct` about `pivotHz`, bounded by one-pole `hpfHz` and
+    `lpfHz` corners.  Music is not a single power law — it is flat-ish
+    through the bass and steep above ~1 kHz — so the LPF corner, not the
+    tilt alone, is what sets the upper-mid fall-off.  Output is RMS-
+    normalised, so `gainDb` is the bed's RMS level in dBFS and is
+    independent of the shape above.  Mono (both channels identical): any
+    stereo defect is the recipe's business, not the bed's.
+    """
+    n = int(dur * sr)
+    if n <= 0:
+        return np.zeros((0, 2), dtype=np.float32)
+    tilt = float(params.get("tiltDbPerOct", -3.0))
+    pivot = max(1.0, float(params.get("pivotHz", 1000.0)))
+    hpf = float(params.get("hpfHz", 30.0))
+    lpf = float(params.get("lpfHz", 0.0))
+    X = np.fft.rfft(rng.standard_normal(n))
+    freqs = np.fft.rfftfreq(n, d=1.0 / sr)
+    f = np.maximum(freqs, 1e-6)
+    mag = 10 ** ((tilt * np.log2(f / pivot)) / 20.0)
+    if hpf > 0:
+        r = f / hpf
+        mag *= r / np.sqrt(1.0 + r * r)
+    if lpf > 0:
+        mag /= np.sqrt(1.0 + (f / lpf) ** 2)
+    mag[freqs <= 0.0] = 0.0
+    sig = np.fft.irfft(X * mag, n)
+    rms = float(np.sqrt(np.mean(sig ** 2)))
+    if rms > 0:
+        sig = sig / rms
+    sig32 = sig.astype(np.float32)
+    return np.column_stack([sig32, sig32])
+
+
 def _soft_piano(params: dict[str, Any], dur: float, sr: int, rng: np.random.Generator) -> np.ndarray:
     """Repeated decaying notes from a phrase list."""
     return _guitar_pluck(params, dur, sr, rng)
@@ -288,6 +332,7 @@ _KIND_HANDLERS = {
     "vocal-sibilance": _vocal_sibilance,
     "soft-piano":      _soft_piano,
     "lead-synth":      _lead_vocal,  # alias — similar synthesis
+    "noise-bed":       _noise_bed,
 }
 
 
@@ -361,6 +406,64 @@ def _packed_compressor(
 # ── Recipe builders ────────────────────────────────────────────────────────
 
 
+def _sum_tracks(
+    fixture_id: str, tracks: list[dict[str, Any]], dur: float, sr: int
+) -> np.ndarray:
+    """
+    Synthesize each track kind, apply its gainDb, and sum to stereo float32.
+
+    Shared by `multitrack-mix` and the `ai-harsh-mix` bed so both draw the
+    same broadband material from the same deterministic RNG stream.
+    """
+    synthesized: list[np.ndarray] = []
+    for i, track_params in enumerate(tracks):
+        kind = track_params.get("kind")
+        if kind not in _KIND_HANDLERS:
+            raise ValueError(f"unknown track kind: {kind!r}")
+        rng = _rng(fixture_id, f"{kind}/{i}")
+        sig = _KIND_HANDLERS[kind](track_params, dur, sr, rng)
+        gain_db = float(track_params.get("gainDb", -18))
+        synthesized.append(_apply_db(sig, gain_db))
+    if not synthesized:
+        raise ValueError("recipe must include ≥1 track")
+
+    # Pad / truncate to same length (handles minor rounding differences).
+    min_n = min(t.shape[0] for t in synthesized)
+    mix = np.zeros((min_n, 2), dtype=np.float32)
+    for t in synthesized:
+        mix += t[:min_n]
+    return mix
+
+
+def _section_envelope(
+    gains_db: list[float], n: int, sr: int, fade_sec: float
+) -> np.ndarray:
+    """
+    Arrangement envelope: `gains_db` split into equal-length sections.
+
+    Without one, every short-term loudness block of a sustained bed measures
+    the same level and LRA comes out at exactly 0.00 LU — which is not a
+    narrow dynamic range, it is a take with no arrangement in it at all.
+    Section joins are smoothed over `fade_sec` so a level change does not
+    land as a broadband step the onset detector counts as a transient.
+    """
+    if not gains_db or n <= 0:
+        return np.ones(max(0, n), dtype=np.float64)
+    k = len(gains_db)
+    edges = (np.arange(k + 1) * n) // k
+    env = np.empty(n, dtype=np.float64)
+    for i, g in enumerate(gains_db):
+        env[edges[i] : edges[i + 1]] = 10 ** (float(g) / 20.0)
+    fade_n = int(max(0.0, fade_sec) * sr)
+    if fade_n > 1:
+        kernel = np.ones(fade_n) / fade_n
+        # Pad with the edge values, so smoothing cannot fade the take in
+        # from silence at sample 0.
+        padded = np.concatenate([np.full(fade_n, env[0]), env, np.full(fade_n, env[-1])])
+        env = np.convolve(padded, kernel, mode="same")[fade_n : fade_n + n]
+    return env
+
+
 def _build_multitrack_mix(meta: FixtureMetadata) -> np.ndarray:
     """Sum N synthesized tracks with per-track gainDb, return stereo float32."""
     if not isinstance(meta.source, FixtureSourceSyntheticRecipe):
@@ -368,23 +471,7 @@ def _build_multitrack_mix(meta: FixtureMetadata) -> np.ndarray:
     params = meta.source.params
     dur = meta.characteristics.durationSec
     sr = meta.characteristics.sampleRate
-    tracks: list[np.ndarray] = []
-    for i, track_params in enumerate(params.get("tracks") or []):
-        kind = track_params.get("kind")
-        if kind not in _KIND_HANDLERS:
-            raise ValueError(f"unknown track kind: {kind!r}")
-        rng = _rng(meta.id, f"{kind}/{i}")
-        sig = _KIND_HANDLERS[kind](track_params, dur, sr, rng)
-        gain_db = float(track_params.get("gainDb", -18))
-        tracks.append(_apply_db(sig, gain_db))
-    if not tracks:
-        raise ValueError("multitrack-mix recipe must include ≥1 track")
-
-    # Pad / truncate to same length (handles minor rounding differences).
-    min_n = min(t.shape[0] for t in tracks)
-    mix = np.zeros((min_n, 2), dtype=np.float32)
-    for t in tracks:
-        mix += t[:min_n]
+    mix = _sum_tracks(meta.id, list(params.get("tracks") or []), dur, sr)
 
     # Mix headroom trim.
     mix = _apply_db(mix, float(params.get("preMasterTrimDb", -6.0)))
@@ -398,84 +485,101 @@ def _build_multitrack_mix(meta: FixtureMetadata) -> np.ndarray:
 
 
 def _build_ai_harsh(meta: FixtureMetadata) -> np.ndarray:
-    """Synthesize the intentionally-harsh AI defect pattern."""
+    """
+    Synthesize the intentionally-harsh AI defect pattern.
+
+    Every stage is driven by a declared param and applied in this order:
+
+        bed                   params["bed"]["tracks"]         broadband material
+      → arrangement envelope  params["bed"]["sectionGainsDb"]
+      → sub rumble            params["subRumble"]             peaking boost
+      → harsh peak            params["harshPeak"]             peaking boost
+      → phasey stereo         params["phaseyStereo"]          L channel delay
+      → packed dynamics       params["prePackedDynamics"]     compressor + makeup
+      → hard clip             params["clippingDb"]
+
+    Two properties of this chain are load-bearing, and both were absent
+    before:
+
+      - The bed is broadband.  Both EQ stages are *boosts*, and a boost
+        applied to a bed of three sine partials moves no measurable band
+        energy — the declared +8 dB at 3.5 kHz left the 3-4 kHz band
+        16.8 dB *below* the midrange, darker than any real catalogue track.
+      - The makeup gain drives the compressor's output past the clip
+        threshold.  A clip stage the signal never reaches is a declared
+        defect that does not occur.
+
+    `tests/test_fixture_ai_harsh_defects.py` measures each of these on the
+    generated WAV, so a param that stops doing what it says fails there.
+    """
     if not isinstance(meta.source, FixtureSourceSyntheticRecipe):
         raise TypeError("expected synthetic-recipe source")
     params = meta.source.params
     dur = meta.characteristics.durationSec
     sr = meta.characteristics.sampleRate
-    n = int(dur * sr)
-    t = np.arange(n) / sr
 
-    # Base mix — pop-like content: pseudo-vocal + bass + drums.
-    rng = _rng(meta.id, "base")
-    base_left = (
-        np.sin(2 * np.pi * 440 * t) * 0.4              # vocal
-        + np.sin(2 * np.pi * 110 * t) * 0.3            # bass
-        + np.exp(-((t % 0.5) * 8)) * np.sin(2 * np.pi * 60 * t) * 0.4  # kick
+    # ── Bed — a broadband mix, not a sum of sines.
+    bed = params.get("bed") or {}
+    mix = _sum_tracks(meta.id, list(bed.get("tracks") or []), dur, sr)
+    mix = _apply_db(mix, float(bed.get("trimDb", 0.0)))
+    env = _section_envelope(
+        [float(g) for g in (bed.get("sectionGainsDb") or [])],
+        mix.shape[0],
+        sr,
+        float(bed.get("sectionFadeSec", 0.3)),
     )
-    base_right = base_left.copy()
+    left = mix[:, 0].astype(np.float64) * env
+    right = mix[:, 1].astype(np.float64) * env
 
-    # Phasey stereo — delay left channel a few ms and notch one band on right.
+    # ── Sub rumble — wide low boost over the bed's own low end.
+    sub = params.get("subRumble") or {}
+    left, right = (
+        _biquad_peaking(
+            c, sr,
+            float(sub.get("centerHz", 40)),
+            float(sub.get("q", 0.5)),
+            float(sub.get("gainDb", 6.0)),
+        )
+        for c in (left, right)
+    )
+
+    # ── Harsh peak — upper-mid boost.
+    hp = params.get("harshPeak") or {}
+    left, right = (
+        _biquad_peaking(
+            c, sr,
+            float(hp.get("centerHz", 3500)),
+            float(hp.get("q", 0.8)),
+            float(hp.get("gainDb", 8.0)),
+        )
+        for c in (left, right)
+    )
+
+    # ── Phasey stereo — delay the left channel.
     ps = params.get("phaseyStereo") or {}
     ldelay_ms = float(ps.get("leftDelayMs", 8.0))
-    base_left = np.roll(base_left, int(ldelay_ms * sr / 1000))
+    if ldelay_ms:
+        left = np.roll(left, int(ldelay_ms * sr / 1000))
 
-    # Apply harsh peak EQ.
-    hp = params.get("harshPeak") or {}
-    base_left = _biquad_peaking(
-        base_left, sr,
-        float(hp.get("centerHz", 3500)),
-        float(hp.get("q", 0.8)),
-        float(hp.get("gainDb", 8.0)),
-    )
-    base_right = _biquad_peaking(
-        base_right, sr,
-        float(hp.get("centerHz", 3500)),
-        float(hp.get("q", 0.8)),
-        float(hp.get("gainDb", 8.0)),
-    )
-
-    # Apply sub rumble.
-    sub = params.get("subRumble") or {}
-    base_left += _biquad_peaking(
-        rng.standard_normal(n).astype(np.float64) * 0.05,
-        sr,
-        float(sub.get("centerHz", 40)),
-        float(sub.get("q", 0.5)),
-        float(sub.get("gainDb", 6.0)),
-    )
-    base_right += _biquad_peaking(
-        rng.standard_normal(n).astype(np.float64) * 0.05,
-        sr,
-        float(sub.get("centerHz", 40)),
-        float(sub.get("q", 0.5)),
-        float(sub.get("gainDb", 6.0)),
-    )
-
-    # Pre-packed dynamics — apply a heavy compressor (like an over-cooked mix).
+    # ── Pre-packed dynamics — heavy compression, as in an over-cooked bounce.
     cp = params.get("prePackedDynamics") or {}
-    base_left = _packed_compressor(
-        base_left,
-        float(cp.get("thresholdDb", -12)),
-        float(cp.get("compressorRatio", 8.0)),
-        float(cp.get("makeupDb", 6)),
-    )
-    base_right = _packed_compressor(
-        base_right,
-        float(cp.get("thresholdDb", -12)),
-        float(cp.get("compressorRatio", 8.0)),
-        float(cp.get("makeupDb", 6)),
+    left, right = (
+        _packed_compressor(
+            c,
+            float(cp.get("thresholdDb", -12)),
+            float(cp.get("compressorRatio", 8.0)),
+            float(cp.get("makeupDb", 6)),
+        )
+        for c in (left, right)
     )
 
-    # Hard-clip near 0 dBFS for the brickwall feel.
+    # ── Hard clip near 0 dBFS for the brickwall feel.
     clip_db = float(params.get("clippingDb", -0.2))
     clip_lin = 10 ** (clip_db / 20)
-    base_left = np.clip(base_left, -clip_lin, clip_lin)
-    base_right = np.clip(base_right, -clip_lin, clip_lin)
+    left = np.clip(left, -clip_lin, clip_lin)
+    right = np.clip(right, -clip_lin, clip_lin)
 
-    mix = np.column_stack([base_left, base_right]).astype(np.float32)
-    return mix
+    return np.column_stack([left, right]).astype(np.float32)
 
 
 # ── Public API ─────────────────────────────────────────────────────────────

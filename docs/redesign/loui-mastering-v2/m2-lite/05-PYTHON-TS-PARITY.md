@@ -28,12 +28,12 @@ Outputs:
 
 ---
 
-## 2. Result table (9 fixtures, first run)
+## 2. Result table (9 fixtures — first run, one row re-measured 2026-12-07)
 
 | Fixture | LUFS-I R | LUFS-I P | ΔLUFS | TP R | TP P | ΔTP | LRA R | LRA P | corr R | corr P |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | acoustic-fingerpick-01 | -33.279 | -33.320 | **+0.041** | -23.066 | -23.070 | **+0.004** | 20.221 | 20.500 | 1.000 | 0.429 |
-| ai-harsh-mix-01        |  -5.093 |  -5.050 | **-0.043** |  -3.771 |  -3.550 | **-0.221** |  0.005 |  0.000 | -0.416 | -0.416 |
+| ai-harsh-mix-01 †      |  -6.146 |  -6.080 | **-0.066** |  -0.118 |  -0.110 | **-0.008** |  2.159 |  2.100 | -0.374 | -0.375 |
 | ballad-piano-01        | -22.410 | -22.320 | **-0.090** | -15.111 | -15.110 | **-0.001** |  4.390 |  3.800 |  0.988 |  0.939 |
 | edm-festival-01        | -13.649 | -13.650 | **+0.001** |  -2.485 |  -2.480 | **-0.005** |  2.789 |  2.700 |  0.887 |  0.706 |
 | female-vocal-01        | -15.396 | -15.240 | **-0.156** | -11.496 | -11.330 | **-0.166** |  4.080 |  3.800 |  1.000 |  0.999 |
@@ -43,9 +43,18 @@ Outputs:
 | male-vocal-01          | -16.243 | -15.920 | **-0.323** |  -9.554 |  -9.560 | **+0.006** |  3.783 |  4.100 |  1.000 |  0.995 |
 
 Aggregate:
-- **max |ΔLUFS|** = 0.323 LU
-- **max |ΔTP|** = 0.221 dB
+- **max |ΔLUFS|** = 0.323 LU  (`male-vocal-01`)
+- **max |ΔTP|** = 0.166 dB  (`female-vocal-01`)
 - **max |Δcorrelation|** = 0.571 (algorithmic difference — see § 4)
+
+† `ai-harsh-mix-01` was rebuilt as fixture v2.0.0 on 2026-12-07 — its declared harsh peak, sub
+rumble and clipping were not in the v1.0.0 signal at all (`m1.5/03-M1.5-EXECUTION-REPORT.md`
+§4.7), so the WAV changed and the first-run row for it no longer reproduces.  The row above is
+from a re-run of this same harness on 2026-12-07 (`python3 dsp-core/scripts/parity_test.py`,
+Rust `analyze_wav` built from the same sources).  In that re-run **the other eight rows came
+back identical to the first run, digit for digit**, so only this row and the aggregate above
+were edited; everything else on this page is still the original measurement.  The aggregate
+max |ΔTP| moved because `ai-harsh-mix-01` used to own it (0.221 dB) and now measures 0.008 dB.
 
 ---
 
@@ -64,13 +73,18 @@ implementation, Rust uses dsp-core's hand-written gating per BS.1770-4).
 
 ### 3.2 TP — excellent agreement
 
-7/9 fixtures within ±0.07 dB.  Two outliers:
-- `ai-harsh-mix-01`: ΔTP -0.221 dB (Rust slightly higher → expected; the
-  intentionally brickwall signal exercises ISP detection differently in
-  oversampler designs)
+8/9 fixtures within ±0.07 dB.  One outlier:
 - `female-vocal-01`: ΔTP -0.166 dB
 
-Both within GA target ±0.2 dB.
+Within GA target ±0.2 dB.
+
+The first run read this section differently: `ai-harsh-mix-01` was the larger outlier at
+ΔTP -0.221 dB, explained there as "the intentionally brickwall signal exercises ISP detection
+differently in oversampler designs".  That explanation does not survive the fixture rebuild —
+v2.0.0 is clipped harder than v1.0.0 (hard-clipped at -0.2 dBFS, 2.2% of samples on the
+ceiling, TP -0.11 dBTP against v1.0.0's -3.55) and the two implementations now agree on it to
+0.008 dB.  Whatever caused the 0.221 dB gap, it was specific to that signal, not to brickwall
+content in general.
 
 ### 3.3 LRA — algorithmic variance
 

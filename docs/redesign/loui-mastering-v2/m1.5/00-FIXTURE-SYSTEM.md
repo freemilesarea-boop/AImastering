@@ -83,12 +83,22 @@
 
 **지원 recipe id:**
 - `multitrack-mix` — N개 track 합성 후 평탄화 (genre fixture 의 표준)
-- `ai-harsh-mix` — 의도된 결함 합성 (3-5kHz 피크 / sub rumble / phasey / brickwall)
+- `ai-harsh-mix` — 의도된 결함 합성 (3-5kHz 피크 / sub rumble / phasey / brickwall / clipping).
+  params 구조는 v2.0.0 에서 바뀌었다: bed (`bed.tracks`, `bed.sectionGainsDb`) 위에 결함 stage 를
+  순서대로 얹는다. fixture JSON 의 `description` 에 stage 별 실측값이 적혀 있고,
+  `tests/test_fixture_ai_harsh_defects.py` 가 그 값을 생성된 WAV 에서 다시 측정한다.
 
-**지원 track kind** (`multitrack-mix.tracks[].kind`):
-`kick`, `sub-bass`, `lead-vocal`, `synth-pad`, `soft-snare`, `hi-hat`, `air-shimmer`, `guitar-pluck`, `guitar-body`, `vinyl-noise`, `string-pad`, `chest-resonance`, `vocal-sibilance`, `soft-piano`, `lead-synth`
+**지원 track kind** (`multitrack-mix.tracks[].kind`, 그리고 `ai-harsh-mix.bed.tracks[].kind`):
+`kick`, `sub-bass`, `lead-vocal`, `synth-pad`, `soft-snare`, `hi-hat`, `air-shimmer`, `guitar-pluck`, `guitar-body`, `vinyl-noise`, `string-pad`, `chest-resonance`, `vocal-sibilance`, `soft-piano`, `lead-synth`, `noise-bed`
 
 각 kind 의 합성 로직: `services/python-audio/app/fixtures/generator.py`.
+
+`noise-bed` (2026-12-07 추가) 만 성격이 다르다. 나머지 kind 는 전부 line spectrum (사인 + 배음) 아니면
+one-pole 로 상승하는 noise 이고, 실제 음악이 가진 **하강하는 broadband floor** 를 만들 수 있는 kind 가
+하나도 없었다. 그런 floor 가 없으면 recipe 안의 band EQ 가 작용할 대상이 없다 — `ai-harsh-mix-01` 이
+사인 3개 위에 3.5 kHz +8 dB 를 선언하고도 3-4 kHz band 를 1 dB 도 움직이지 못한 이유다 (§ ISSUE-M1.5-F,
+`03-M1.5-EXECUTION-REPORT.md`). `noise-bed` 는 `tiltDbPerOct` / `pivotHz` / `hpfHz` / `lpfHz` 로 스펙트럼
+모양을 선언하고, 출력은 RMS 정규화되므로 `gainDb` 는 모양과 무관하게 bed 의 RMS dBFS 를 의미한다.
 
 ### 3.2 `external-cc0`
 
