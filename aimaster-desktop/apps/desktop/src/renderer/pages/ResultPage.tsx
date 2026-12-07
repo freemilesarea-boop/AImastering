@@ -29,6 +29,7 @@ import type {
   DynamicEqReport,
 } from '@aimaster/shared-types';
 import { LIMITER_STRENGTH_LABELS } from '@aimaster/shared-types';
+import { tpCeilingFor } from '@aimaster/shared-types';
 import type { MasteringStyle, LimiterStrength } from '@aimaster/shared-types';
 import SectionAnalysisPanel from '../components/SectionAnalysisPanel.js';
 import AIArtifactWarningPanel from '../components/AIArtifactWarningPanel.js';
@@ -559,11 +560,18 @@ function SaveButtons() {
 
 function QCSummary() {
   const result = useAudioStore((s) => s.masteringResult);
+  const options = useAudioStore((s) => s.options);
   if (!result) return null;
 
   const after = result.loudnessAfter;
-  const targetLufs = -14.5;
-  const targetTp   = -1.0;
+
+  // These were -14.5 and -1.0, typed in.  So a master the user deliberately
+  // took to -9 LUFS with KPOP LOUD was marked amber for missing a target it
+  // was never given, and its true peak was checked against -1.0 dBTP when
+  // Spotify asks a master that loud to stay under -2.0.  The QC row grades
+  // the job the user actually ordered, and the ceiling comes from the rule.
+  const targetLufs = options.targetLufs;
+  const targetTp   = tpCeilingFor(targetLufs);
 
   // A check needs a measurement.  Without one the row says so rather than
   // claiming a pass or a failure nobody measured.
@@ -571,9 +579,9 @@ function QCSummary() {
   const tpOk   = after !== null && after.truePeakDbtp <= targetTp;
 
   const items = [
-    { label: `-14.5 LUFS 달성`,  ok: lufsOk,
+    { label: `${targetLufs.toFixed(1)} LUFS 달성`,  ok: lufsOk,
       note: `${fmt(after?.integratedLufs)} LUFS` },
-    { label: `True Peak -1 dBTP 이하`, ok: tpOk,
+    { label: `True Peak ${targetTp.toFixed(1)} dBTP 이하`, ok: tpOk,
       note: `${fmt(after?.truePeakDbtp)} dBTP` },
     { label: '처리 완료', ok: true, note: `${result.processingTimeSec.toFixed(1)}s` },
   ];
@@ -594,7 +602,8 @@ function QCSummary() {
       </div>
       {/* YouTube Music note */}
       <p className="mt-3 pt-3 border-t border-zinc-800 text-[11px] text-zinc-700 leading-snug">
-        YouTube Music · Spotify · Apple Music 기본 타깃 −14 LUFS / −1 dBTP 기준 적용
+        Spotify 공표 기준: −14 LUFS 목표, −1 dBTP 이하. −14 LUFS 보다 큰 마스터는 −2 dBTP.
+        Apple 은 공식 문서에 LUFS 수치를 제시하지 않고 “최소 1 dB 헤드룸”만 권고합니다.
       </p>
     </div>
   );

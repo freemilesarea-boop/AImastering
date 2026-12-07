@@ -1167,3 +1167,100 @@ export const UI_SCALE_LABELS: Readonly<Record<string, string>> = {
 export function isUiScale(v: unknown): v is number {
   return typeof v === 'number' && UI_SCALES.includes(v);
 }
+
+
+// ── Delivery: true-peak headroom against how loud the master is ───────────────
+
+/**
+ * The playback loudness every major platform normalises toward, and the line
+ * above which a master needs MORE true-peak headroom, not the same amount.
+ *
+ * Quoted from Spotify's own documentation rather than from the figure everyone
+ * repeats (https://support.spotify.com/artists/article/loudness-normalization/):
+ *
+ *     "We adjust tracks to -14 dB LUFS, according to the ITU 1770 standard."
+ *     "Target the loudness level of your master at -14dB integrated LUFS.
+ *      Keep it below -1dB TP (True Peak) max."
+ *     "If your master is louder than -14dB integrated LUFS, keep True Peak
+ *      below -2dB to avoid extra distortion."
+ *
+ * That third sentence is the one no code in this app implemented.  EBU R 128
+ * says the same thing from the other direction — "the True Peak Level of a
+ * programme shall not exceed -1 dBTP", then "Permitted Maximum True Peak
+ * Levels may be LOWER for different distribution systems and data reduction
+ * rates" — and lossy delivery is the normal case, not the exception.
+ *
+ * WHY A PREDICATE AND NOT AN `if`.  Before this, three call sites each picked
+ * a ceiling by hand and none of them looked at the target loudness:
+ *
+ *     ChooseView  kpop_loud   -9 LUFS   -0.8 dBTP   5 LU hot, ceiling LOOSER than -1
+ *     ChooseView  loud       -10 LUFS   -1.0 dBTP   4 LU hot
+ *     ChooseView  balanced   target     -1.0 dBTP
+ *     ResultPage  (QC row)   -14.5      -1.0 dBTP   fixed, whatever the user chose
+ *
+ * Worse, `ChooseView` adds +1 LU for Strong intensity AFTER choosing the
+ * ceiling, so Balanced on a -14 target became a -13 LUFS master — over the
+ * line — still carrying a -1.0 ceiling.  A ceiling has to be derived from the
+ * FINAL target, which is only possible if the derivation is a function.
+ */
+export const NORMALISATION_TARGET_LUFS = -14.0;
+
+/** Ceiling for a master at or below the normalisation target. */
+export const TP_CEILING_DBTP = -1.0;
+
+/** Ceiling for a master louder than it — Spotify's "below -2dB". */
+export const TP_CEILING_HOT_DBTP = -2.0;
+
+/**
+ * The strictest true peak a master at `targetLufs` should be allowed to reach.
+ *
+ * A non-finite target returns the HOT ceiling.  That is deliberate: a target
+ * we cannot read is a target we cannot prove is quiet, and the cost of being
+ * wrong in that direction is 1 dB of headroom rather than audible distortion
+ * on a codec.
+ */
+export function tpCeilingFor(targetLufs: number): number {
+  if (!Number.isFinite(targetLufs)) return TP_CEILING_HOT_DBTP;
+  return targetLufs > NORMALISATION_TARGET_LUFS ? TP_CEILING_HOT_DBTP : TP_CEILING_DBTP;
+}
+
+/** What `applyTpCeiling` decided, including what it changed and from what. */
+export interface TpCeilingDecision {
+  /** The ceiling to use. */
+  tp: number;
+  /** The rule's ceiling for this target, whether or not it bound. */
+  ceiling: number;
+  /**
+   * The caller's value, when the rule made it stricter — otherwise null.
+   *
+   * It is returned rather than swallowed so a caller can SAY the ceiling
+   * moved.  Quietly tightening someone's export setting is the same class of
+   * bug as quietly dropping their preset: the app knows something and does
+   * not mention it.
+   */
+  tightenedFrom: number | null;
+}
+
+/**
+ * Hold a requested ceiling to the rule, keeping whichever is stricter.
+ *
+ * dBTP is negative-is-safer, so "stricter" is the lower number and a caller
+ * who already asked for -3.0 keeps it.
+ */
+export function applyTpCeiling(requestedTp: number, targetLufs: number): TpCeilingDecision {
+  const ceiling = tpCeilingFor(targetLufs);
+  if (!Number.isFinite(requestedTp)) {
+    return { tp: ceiling, ceiling, tightenedFrom: null };
+  }
+  if (requestedTp <= ceiling) {
+    return { tp: requestedTp, ceiling, tightenedFrom: null };
+  }
+  return { tp: ceiling, ceiling, tightenedFrom: requestedTp };
+}
+
+/** One sentence for the user when the rule moved their ceiling, else null. */
+export function describeTpCeiling(d: TpCeilingDecision): string | null {
+  if (d.tightenedFrom === null) return null;
+  return `트루피크 실링을 ${d.tightenedFrom.toFixed(1)} → ${d.tp.toFixed(1)} dBTP 로 내렸습니다 `
+    + `— ${NORMALISATION_TARGET_LUFS.toFixed(0)} LUFS 보다 큰 마스터는 손실 압축에서 왜곡이 생깁니다`;
+}

@@ -2,18 +2,36 @@
   "$schema": "https://schemas.loui.studio/fixture/v1",
   "id": "ai-harsh-mix-01",
   "category": "ai-harsh-mix",
-  "name": "AI Generation Defect Pattern",
-  "version": "1.0.0",
-  "description": "Simulates a typical defective AI-generated mix: 3-5 kHz harshness peak, sub-50 Hz rumble, phasey stereo, narrow LRA, clipping. Tests whether the mastering chain RESCUES this input.",
+  "name": "Crushed Phasey Stress Input (rescue test)",
+  "version": "1.1.0",
+  "description": "A crushed, phase-smeared synthetic input for testing that the mastering chain SURVIVES a hostile file. It is NOT a model of this platform's AI catalogue, and the previous description claiming it simulates a 'typical' AI mix was wrong in every dimension that was measured.\n\nMeasured with app.profiling.extract_profile -- the same extractor run over 120 catalogue tracks (6 genres, MP3 192 kbps), so the two sit on one scale:\n                         this fixture   catalogue p50\n  integrated LUFS            -5.05         -12.3\n  true peak dBTP             -3.55          -1.23\n  LRA (LU)                    0.0            3.8\n  crest dB                    2.89          12.7\n  3-4 kHz vs 800-1250 Hz    -16.8 dB       -13.3 dB  (max over 120: -6.0)\n  40-63 Hz vs 800-1250 Hz    -0.4 dB       +16.8 dB  (119/120 positive)\n\nTHREE OF THE FOUR DECLARED DEFECTS DO NOT OCCUR IN THE OUTPUT:\n  harshPeak  -- the +8 dB peaking filter at 3500 Hz lifts nothing, because the base bed is a 440 Hz sine plus 110 Hz bass and a 60 Hz kick and has almost no energy at 3.5 kHz. The band ends up 16.8 dB BELOW the midrange, i.e. darker than the real catalogue. You cannot EQ energy that is not there.\n  subRumble  -- the low band lands 0.4 dB below the midrange. The real catalogue sits 16.8 dB ABOVE it, and 119 of 120 tracks are positive, so the fixture under-represents the one defect the catalogue actually has.\n  clippingDb -- never engages. The packed compressor's output peaks around 0.665 while the clip sits at 0.977, so the 'brickwall feel' is not in the file.\nWhat DOES happen is the phasey stereo and the packed dynamics: LRA 0.0 and crest 2.89 are real, and that is what makes this a useful stress input.\n\nThe params below are LEFT AS THEY WERE on purpose. Changing them would change what test_compare_profiles_different_genres_diverge exercises, which is a separate decision from correcting a false description. Making the recipe actually produce the measured catalogue pattern needs broadband content in the bed and is tracked as its own task.",
   "source": {
     "type": "synthetic-recipe",
     "recipe": "ai-harsh-mix",
     "params": {
       "durationSec": 25,
-      "harshPeak": { "centerHz": 3500, "gainDb": 8.0, "q": 0.8 },
-      "subRumble": { "centerHz": 40, "gainDb": 6.0, "q": 0.5 },
-      "phaseyStereo": { "leftDelayMs": 8.0, "phaseFlipBandHz": [2500, 3500] },
-      "prePackedDynamics": { "compressorRatio": 8.0, "thresholdDb": -12, "makeupDb": 6 },
+      "harshPeak": {
+        "centerHz": 3500,
+        "gainDb": 8.0,
+        "q": 0.8
+      },
+      "subRumble": {
+        "centerHz": 40,
+        "gainDb": 6.0,
+        "q": 0.5
+      },
+      "phaseyStereo": {
+        "leftDelayMs": 8.0,
+        "phaseFlipBandHz": [
+          2500,
+          3500
+        ]
+      },
+      "prePackedDynamics": {
+        "compressorRatio": 8.0,
+        "thresholdDb": -12,
+        "makeupDb": 6
+      },
       "clippingDb": -0.2
     }
   },
@@ -22,8 +40,14 @@
     "sampleRate": 44100,
     "bitDepth": 24,
     "channels": 2,
-    "preMasterLufsI": -10,
-    "tags": ["ai-defect", "harsh", "phasey", "rumble", "rescue-test"]
+    "preMasterLufsI": -5.05,
+    "tags": [
+      "stress-input",
+      "crushed",
+      "phasey",
+      "rescue-test",
+      "not-catalogue-representative"
+    ]
   },
   "referenceMaster": {
     "available": false,

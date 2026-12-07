@@ -6,6 +6,7 @@ import type {
   MasteringStyle,
   LimiterStrength,
 } from '@aimaster/shared-types';
+import { tpCeilingFor } from '@aimaster/shared-types';
 import type { DitherMode } from '../daw/audio/dither.js';
 import type { RevisionGroup, RevisionInput } from '../audio/revisions/revision-types.js';
 import {
@@ -258,7 +259,9 @@ const defaultRtOverrides: RealtimeDspOverrides = {
 const defaultOptions: MasteringOptions = {
   style:              'balanced',
   targetLufs:         -14,
-  targetTp:           -1.0,
+  // Derived, not typed out: -1.0 is only correct because the default target is
+  // -14.  Anyone changing the line above gets the matching ceiling for free.
+  targetTp:           tpCeilingFor(-14),
   sampleRate:         44100,
   bitDepth:           24,
   dither:             'tpdf',

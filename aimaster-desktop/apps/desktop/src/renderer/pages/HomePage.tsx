@@ -35,7 +35,8 @@ import {
 import { toFileUrl } from '../utils/fileUrl.js';
 import { LouiPresetSlideOver } from '../components/product/LouiPresetSlideOver.js';
 import { getPreset, DEFAULT_PRESET_ID } from '../audio/presets/loui-presets.js';
-import { louiPresetToMasteringOptions } from '../audio/presets/preset-to-options.js';
+import { describeTpCeiling } from '@aimaster/shared-types';
+import { louiPresetToMasteringOptions, presetTpTightening } from '../audio/presets/preset-to-options.js';
 import { getLastUsedPreset, setLastUsedPreset } from '../audio/presets/preset-storage.js';
 import { LouiHomeHero } from '../components/home/LouiHomeHero.js';
 import AlbumPanel from '../components/AlbumPanel.js';
@@ -994,6 +995,13 @@ export default function HomePage() {
     setActivePresetId(id);
     setLastUsedPreset(id);
     const o = louiPresetToMasteringOptions(preset);
+    // The preset's ceiling may have been held to what its own loudness
+    // requires.  Say so rather than changing an export setting in silence.
+    const tightened = presetTpTightening(preset);
+    if (tightened) {
+      const note = describeTpCeiling(tightened);
+      if (note) notify(note, 'info');
+    }
     updateOptions({
       style:           o.style,
       targetLufs:      o.targetLufs,
@@ -1002,7 +1010,7 @@ export default function HomePage() {
       limiterStrength: o.limiterStrength,
       quickPreset:     undefined,
     });
-  }, [activePresetId, updateOptions]);
+  }, [activePresetId, updateOptions, notify]);
 
   // ── Add files ─────────────────────────────────────────────────────────
   const handleFiles = useCallback((paths: string[]) => {

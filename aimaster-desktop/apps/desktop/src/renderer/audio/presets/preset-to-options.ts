@@ -9,6 +9,8 @@
 // — plus a best-fit MasteringStyle, so there is no preview/export drift.
 
 import type { MasteringStyle, LimiterStrength } from '@aimaster/shared-types';
+import { applyTpCeiling } from '@aimaster/shared-types';
+import type { TpCeilingDecision } from '@aimaster/shared-types';
 import type { LouiPreset } from './loui-presets.js';
 
 /** Best-fit legacy MasteringStyle per preset id. */
@@ -55,11 +57,36 @@ export interface PresetMasteringOptions {
  * HomePage uses.  `stereoWidth` is engine-space (1.0 = passthrough),
  * matching how the export reads width.
  */
+/**
+ * Whether this preset's own ceiling is looser than its own loudness allows,
+ * and by how much — or null when it is already compliant.
+ *
+ * `louiPresetToMasteringOptions` clamps unconditionally, because a safety
+ * default that depends on a caller remembering to ask is not a default.  But
+ * clamping in silence is the bug this codebase keeps finding in itself, so the
+ * fact is available separately and the screen that applies a preset says it.
+ *
+ * Six shipped presets need it: targets from -13 down to -8 LUFS, every one
+ * carrying a -1.0 dBTP ceiling.  At -8 LUFS that is six loudness units past
+ * the point where Spotify's own document asks for -2.0.
+ */
+export function presetTpTightening(p: LouiPreset): TpCeilingDecision | null {
+  const d = applyTpCeiling(num(p, 'limiter', 'ceilingDbtp', -1),
+                           num(p, 'limiter', 'targetLufs', -14));
+  return d.tightenedFrom === null ? null : d;
+}
+
 export function louiPresetToMasteringOptions(p: LouiPreset): PresetMasteringOptions {
+  const targetLufs = num(p, 'limiter', 'targetLufs', -14);
+  // A preset carries its own ceiling, and a preset is just data — nothing
+  // stopped one pairing a hot target with a loose ceiling.  The rule holds it
+  // to whichever is stricter, so the louder presets cannot opt out of the
+  // headroom their own loudness requires.
+  const targetTp = applyTpCeiling(num(p, 'limiter', 'ceilingDbtp', -1), targetLufs).tp;
   return {
     style: STYLE_BY_ID[p.id] ?? 'balanced',
-    targetLufs: num(p, 'limiter', 'targetLufs', -14),
-    targetTp: num(p, 'limiter', 'ceilingDbtp', -1),
+    targetLufs,
+    targetTp,
     stereoWidth: num(p, 'imager', 'widthPct', 100) / 100,
     limiterStrength: limiterStrength(p),
   };

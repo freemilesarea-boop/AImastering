@@ -10,6 +10,7 @@
 //              EXCEPT KPOP Loud (already aggressive) → limiter only.
 import React, { useCallback, useState } from 'react';
 import type { MasteringStyle, LimiterStrength } from '@aimaster/shared-types';
+import { applyTpCeiling, describeTpCeiling } from '@aimaster/shared-types';
 import { useAppStore } from '../../stores/appStore.js';
 import { useAudioStore } from '../../stores/audioStore.js';
 import StyleCard from './StyleCard.js';
@@ -41,6 +42,7 @@ interface Props {
 
 export default function ChooseView({ onBack }: Props) {
   const setPage = useAppStore((s) => s.setPage);
+  const notify = useAppStore((s) => s.notify);
   const updateOptions = useAudioStore((s) => s.updateOptions);
 
   const [style, setStyle] = useState<StyleChoice | null>(null);
@@ -53,15 +55,26 @@ export default function ChooseView({ onBack }: Props) {
     // Base loudness: Balanced follows the platform target; loud styles are
     // loudness-driven by the style itself.
     let targetLufs: number;
-    let targetTp: number;
-    if (style === 'kpop_loud')      { targetLufs = -9;  targetTp = -0.8; }
-    else if (style === 'loud')      { targetLufs = -10; targetTp = -1.0; }
-    else                            { targetLufs = target.lufs; targetTp = -1.0; } // balanced
+    let requestedTp: number;
+    if (style === 'kpop_loud')      { targetLufs = -9;  requestedTp = -0.8; }
+    else if (style === 'loud')      { targetLufs = -10; requestedTp = -1.0; }
+    else                            { targetLufs = target.lufs; requestedTp = -1.0; } // balanced
 
     const limiterStrength: LimiterStrength = intensity === 'Strong' ? 'high' : 'medium';
 
     // Strong = +1 LU louder, except KPOP Loud (limiter only).
     if (intensity === 'Strong' && style !== 'kpop_loud') targetLufs += 1;
+
+    // The ceiling comes LAST, from the final target.  It used to be chosen up
+    // there with the style, before this +1 LU, so Balanced on a -14 platform
+    // became a -13 LUFS master still carrying a -1.0 dBTP ceiling.  And
+    // KPOP LOUD shipped -0.8 dBTP at -9 LUFS — looser than the baseline while
+    // five LU past the point where Spotify asks for more headroom, into lossy
+    // delivery.  `applyTpCeiling` reports what it changed so the user hears
+    // about it instead of finding out from a distorted encode.
+    const tp = applyTpCeiling(requestedTp, targetLufs);
+    const targetTp = tp.tp;
+    const tpNote = describeTpCeiling(tp);
 
     updateOptions({
       style: style as MasteringStyle,
@@ -70,8 +83,9 @@ export default function ChooseView({ onBack }: Props) {
       limiterStrength,
       quickPreset: undefined,
     });
+    if (tpNote) notify(tpNote, 'info');
     setPage('mastering');
-  }, [style, intensity, target, updateOptions, setPage]);
+  }, [style, intensity, target, updateOptions, setPage, notify]);
 
   return (
     <div className="h-full overflow-auto px-7 py-8 max-w-[680px] mx-auto w-full">

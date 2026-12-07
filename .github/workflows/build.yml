@@ -150,7 +150,7 @@ jobs:
       #
       # It needs the built engine (test:python-suite spawns it) and the ffmpeg
       # pair, so it sits after both are in public/bin — i.e. here, not earlier.
-      - name: Test (235 selftests, including the Python engine's collection)
+      - name: Test (236 selftests, including the Python engine's collection)
         working-directory: aimaster-desktop/apps/desktop
         run: pnpm -s test
 

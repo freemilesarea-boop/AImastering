@@ -27,6 +27,7 @@ import {
   type RenderMetrics, type NormalizedRenderMetrics,
 } from './rust-offline-render-core.js';
 import { loadWasmModule, type OfflineChainConfig } from './load-mastering-chain-node.js';
+import { applyTpCeiling, tpCeilingFor } from '@aimaster/shared-types';
 
 export interface RustRenderOptions {
   sampleRate: number;
@@ -141,7 +142,11 @@ export async function processAudioFileRust(
   if (normalized) {
     const r = renderStereoBufferNormalized(left, right, config, options.sampleRate, {
       targetLufs: options.targetLufs!,
-      targetTp: options.targetTp ?? -1,
+      // Defence in depth: the renderer already applies this rule, but a bare
+      // `?? -1` here would hand a hot target the baseline ceiling if anything
+      // ever called this path directly.
+      targetTp: applyTpCeiling(options.targetTp ?? tpCeilingFor(options.targetLufs!),
+                               options.targetLufs!).tp,
       ...(options.maxBoostDb !== undefined ? { maxBoostDb: options.maxBoostDb } : {}),
     }, 512, options.onProgress);
     outL = r.left; outR = r.right; metrics = r.metrics;

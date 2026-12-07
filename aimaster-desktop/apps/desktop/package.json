@@ -38,6 +38,7 @@
     "test:provenance": "tsx scripts/provenance-selftest.ts",
     "test:python": "cd ../../services/python-audio && python3 -m pytest -q",
     "test:engine-error": "tsx scripts/engine-error-selftest.ts",
+    "test:tp-ceiling": "tsx scripts/tp-ceiling-selftest.ts",
     "test:python-rpc": "tsx scripts/python-rpc-selftest.ts",
     "test:python-suite": "tsx scripts/python-suite-selftest.ts",
     "test:engine-preset": "tsx scripts/engine-preset-selftest.ts",
