@@ -119,11 +119,17 @@ def test_build_multiband_eq_chain_emits_equalizer_per_band():
 
 def test_build_multiband_eq_chain_clamps_presence_boost():
     """
-    Presence-band boost > +2 dB must be clamped.  The guard used to key on
-    the literal "vocal", so renaming the band to `pres` would have turned it
-    off silently — the branch would stop matching and every boost would pass.
-    It keys on PRESENCE_PROTECTION_KEY now, and this test is what would catch
-    that happening again.
+    THE FALLBACK PATH: no `presence_boost_limit` passed, so the typed
+    PRESENCE_MAX_BOOST_DB stands in and holds the boost to +2 dB.
+
+    That used to be the rule for every track; it is now only what a caller
+    with no reference to measure against gets.  The measured rule is in
+    tests/test_presence_limit.py.
+
+    The guard used to key on the literal "vocal", so renaming the band to
+    `pres` would have turned it off silently — the branch would stop matching
+    and every boost would pass.  It keys on PRESENCE_PROTECTION_KEY now, and
+    this test is what would catch that happening again.
     """
     from app.mastering.multiband import build_multiband_eq_chain
     log: list[dict] = []
@@ -258,8 +264,14 @@ def test_derive_eq_correction_clamps_max():
     # All deltas clamped to ±4 dB
     for k, v in deltas.items():
         assert -4.0 <= v <= 4.0
-    # presence boost extra-clamped to +2 dB
-    assert deltas["pres"] <= 2.0
+    # Presence is held to the MEASURED headroom, not to a typed +2.0.  This
+    # input sits at pres-mid -3.0 dB against a target at -5.0, so it is
+    # already 2 dB more presence-forward than the target asks for and the
+    # headroom is zero -- the flat +2 dB cap would have boosted it anyway.
+    assert deltas["pres"] == 0.0, (
+        f"presence delta {deltas['pres']} — an input already past the "
+        "target's presence balance must not be boosted toward it"
+    )
 
 
 # ── iterative.py (smoke) ──────────────────────────────────────────────────

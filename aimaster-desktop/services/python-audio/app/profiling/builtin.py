@@ -203,6 +203,10 @@ def describe_builtin_references() -> list[dict]:
 TRANSFERABLE_TARGET_AXES: tuple[str, ...] = (
     "targetLufs", "targetTruePeak", "targetLra",
     "targetStereoWidth", "targetCrestDb",
+    # A ratio between three frequency regions, so it survives the scale
+    # mismatch that keeps `targetBands` out of this list: both sides compute it
+    # from their own spectrum and the absolute offset cancels.
+    "targetHarshness",
 )
 
 
@@ -224,6 +228,10 @@ def builtin_target_profile(profile_id: str) -> dict:
         "targetLra":           round(max(1.0, min(30.0, ln.loudnessRange)), 2),
         "targetStereoWidth":   round(p.features.stereo.stereoWidthIndex, 3),
         "targetCrestDb":       round(p.features.dynamics.crestDb, 2),
+        # Carried so `presence_boost_limit_db` can use the harshness index
+        # rather than the band ratio that stands in for it: the chart's own
+        # 0.3379 becomes the ceiling a track's presence may be pushed to.
+        "targetHarshness":     round(p.features.tonal.harshnessIndex, 5),
         "sourceReferencePath": f"builtin:{profile_id}",
         "featureFingerprint":  p.featureFingerprint,
     }
