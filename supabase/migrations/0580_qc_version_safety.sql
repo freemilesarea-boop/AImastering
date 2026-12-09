@@ -70,7 +70,8 @@ values
   ('qc-v1', 1, 'measurement',
    '노이즈 플로어 측정 결함. 40행 전부 risk_level=HIGH, noise_floor_db 중앙값 '
    '-23.95 dB -- v2 가 같은 오디오를 다시 재서 평균 35.74 dB 낮게 교정했다. '
-   '0581 에서 superseded_at 으로 은퇴 표시.'),
+   '행은 남아 있지만 precedence 가 낮아 qc-v2 를 이기지 못한다. 0581 이 '
+   'superseded_at 으로 은퇴 표시를 하는데, 2026-12-09 기준 아직 미적용이다.'),
   ('qc-v2', 2, 'measurement',
    '현행 측정. 353 트랙, noise_floor_db 중앙값 -61.14 dB.'),
   ('fingerprint-failed', 0, 'marker',
