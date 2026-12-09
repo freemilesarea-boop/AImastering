@@ -54,6 +54,11 @@ UNREACHABLE_FROM_MAIN = {
     "app.mastering.calibration.regression", "app.mastering.calibration.reproducibility",
     "app.mastering.calibration.response_analyzer", "app.mastering.calibration.runtime_validator",
     "app.mastering.calibration.schema", "app.mastering.calibration.sweep_registry",
+    # Offline analysis of listening-test labels, run by hand after a session.
+    # It consumes profiles rather than serving a request, so no handler reaches
+    # it -- see its own docstring for why it is written before the labels
+    # exist.
+    "app.profiling.listening",
     # Profiling used to be pinned here in full — the whole package was offline
     # tooling, because `extract_profile` could WRITE a reference profile and
     # nothing could read one back.  `list_builtin_references` and
