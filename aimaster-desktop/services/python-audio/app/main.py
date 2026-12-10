@@ -51,6 +51,7 @@ _stderr_bin = _get_stderr_binary()
 
 from app.analyzers.analyzer import analyze_file
 from app.mastering.mastering import master_file, master_with_reference
+from app.mastering.tp_ceiling import TP_CEILING_DBTP, apply_tp_ceiling
 from app.mastering.reference_matching import (
     analyze_reference, compute_target_profile, validate_reference,
     compare_input_vs_reference,
@@ -245,11 +246,17 @@ def _handle_qc(params: dict, _job_id: str) -> dict:
     file_path = params.get("file_path")
     if not file_path:
         raise ValueError("params.file_path is required")
-    return run_qc(
-        file_path,
-        float(params.get("target_lufs", -14.0)),
-        float(params.get("target_tp",   -1.0)),
+    # QC has to judge against the ceiling the render rule would impose, or it
+    # passes a file the pipeline should never have produced.  Before this it
+    # defaulted to -1.0 regardless of the target loudness, which is the same
+    # gap that let a -11.38 LUFS master ship at -1.10 dBTP.
+    qc_target_lufs = float(params.get("target_lufs", -14.0))
+    qc_target_tp, _, _ = apply_tp_ceiling(
+        params.get("target_tp", TP_CEILING_DBTP),
+        qc_target_lufs,
+        params.get("style"),
     )
+    return run_qc(file_path, qc_target_lufs, qc_target_tp)
 
 
 def _handle_env_info(_params: dict, _job_id: str) -> dict:

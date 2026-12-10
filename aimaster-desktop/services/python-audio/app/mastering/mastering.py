@@ -23,6 +23,12 @@ from app.mastering.rc_engine import (
     log_engine_banner,
 )
 from app.mastering.iterative import run_iterative_mastering
+from app.mastering.default_band_match import band_match_chain
+from app.mastering.tp_ceiling import (
+    TP_CEILING_DBTP,
+    apply_tp_ceiling,
+    describe_tp_ceiling,
+)
 from app.mastering.safe_modes import (
     apply_overrides_to_pipeline_args,
     build_safe_mode_overrides,
@@ -60,7 +66,16 @@ def master_file(
     _target_raw = params.get("target_lufs")
     explicit_target_lufs = _target_raw is not None
     target_lufs = float(_target_raw) if explicit_target_lufs else AUTO_TARGET_FLOOR_LUFS
-    target_tp   = float(params.get("target_tp", -1.0))
+    # The true-peak ceiling now follows the target loudness here too, not only
+    # in the renderer and the Rust path.  Measured before this: a master
+    # rendered at -11.38 LUFS came out at -1.10 dBTP, 0.9 dB above the -2.0 the
+    # rule computes for anything louder than -14 -- because this file defaulted
+    # to -1.0 and never read the target.  `params["target_tp"]` is still
+    # honoured when it is already at or under the ceiling.
+    _requested_tp = params.get("target_tp", TP_CEILING_DBTP)
+    target_tp, _tp_ceiling, _tp_tightened = apply_tp_ceiling(
+        _requested_tp, target_lufs, style,
+    )
     lra         = float(params.get("lra", 11.0))
     sample_rate = int(params.get("sample_rate", 44100))
     bit_depth   = int(params.get("bit_depth", 24))
@@ -112,10 +127,36 @@ def master_file(
     overrides = build_safe_mode_overrides(list(safe_modes_raw))
     apply_overrides_to_pipeline_args(pipeline_kwargs, overrides)
 
+    # ── Band shaping on the DEFAULT path ───────────────────────────────────
+    # The preset band targets, the five-band table and the measured presence
+    # limit used to be reachable only through `master_with_reference`, which
+    # the app never calls.  See app/mastering/default_band_match.py for the
+    # measurement that showed two builds producing the same render to the last
+    # 24-bit LSB.  Opt-out with band_match=false; name a genre preset with
+    # band_target_preset.
+    band_match_enabled = bool(params.get("band_match", True))
+    band_preset_name = params.get("band_target_preset")
+    if band_match_enabled:
+        decision = band_match_chain(
+            input_path,
+            preset_name=(str(band_preset_name) if band_preset_name else None),
+        )
+        if decision["filter"]:
+            pipeline_kwargs["reference_eq_correction"] = decision["filter"]
+            pipeline_kwargs["reference_eq_applied"] = decision["applied"]
+            log("INFO", f"[band-match] preset={decision['preset']} "
+                        f"moves={decision['corrections']}")
+        else:
+            log("INFO", f"[band-match] no shaping: {decision['reason'] or 'nothing to do'}")
+
+    tp_note = describe_tp_ceiling(_tp_tightened, _tp_ceiling)
     log("INFO", f"master_file: style={style}, target={pipeline_kwargs['target_lufs']} LUFS / "
-                f"{target_tp} dBTP, limiter={pipeline_kwargs['limiter_strength']}, "
+                f"{target_tp} dBTP (ceiling {_tp_ceiling}), "
+                f"limiter={pipeline_kwargs['limiter_strength']}, "
                 f"sr={sample_rate}, bits={bit_depth}, ai={apply_ai}, "
                 f"safe_modes={safe_modes_raw}")
+    if tp_note:
+        log("INFO", f"master_file: {tp_note}")
 
     # ── RC engine (opt-in) ───────────────────────────────────────────────────
     # Adds one advisory pre-correction pass on a COPY of the input; the stable
@@ -207,7 +248,14 @@ def master_with_reference(
 
     style       = str(params.get("style", "balanced"))
     target_lufs_override = params.get("target_lufs")  # caps reference LUFS if set
-    target_tp   = float(params.get("target_tp", -1.0))
+    # Same rule as the default path.  Applied here too so the two handlers
+    # cannot drift apart again: an override is what decides the ceiling, and
+    # without one the reference's own loudness does, resolved inside the loop.
+    target_tp, _tp_ceiling, _tp_tightened = apply_tp_ceiling(
+        params.get("target_tp", TP_CEILING_DBTP),
+        (float(target_lufs_override) if target_lufs_override is not None else None),
+        style,
+    )
     sample_rate = int(params.get("sample_rate", 44100))
     bit_depth   = int(params.get("bit_depth", 24))
     apply_ai    = bool(params.get("apply_ai_corrections", True))
