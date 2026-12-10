@@ -1,0 +1,622 @@
+[
+ {
+  "role": "strong",
+  "artist": "35da52c8",
+  "excerpt_length_sec": 10.0,
+  "lo": {
+   "track_id": "7836dc76-a72e-4d4b-84a3-f48778048c3d",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/e5b94c40-4f66-4083-b649-8c102bb7c1ec/f4e2b51d-c809-4096-8b50-26438debdaf8.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 0.989692
+  },
+  "hi": {
+   "track_id": "a83f776d-26bf-4ed9-8c1d-744b06ecf01e",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/e5b94c40-4f66-4083-b649-8c102bb7c1ec/1d1b95a1-7ff8-49e1-bf70-962aad9b295b.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 1.0
+  },
+  "predictions": {
+   "harshness_index": "hi",
+   "treble_8k": "hi",
+   "level": "lo"
+  },
+  "measured": {
+   "harshness_index_lo": 0.1775,
+   "harshness_index_hi": 0.5962,
+   "harshness_delta": -0.4187,
+   "treble_delta_db": -3.877,
+   "level_delta_db": 0.09
+  },
+  "lo_played_first": false,
+  "seq": 1
+ },
+ {
+  "role": "dissoc",
+  "artist": "a2abe3e1",
+  "excerpt_length_sec": 10.0,
+  "lo": {
+   "track_id": "7cca6f6d-adc0-4ff4-80b0-e203abd6fe6f",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/d11cb2bc-f3da-4cba-89d5-a9738c229997/e7a5d4e2-f842-4185-bdb8-8e1dfa1416c5.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 1.0
+  },
+  "hi": {
+   "track_id": "b8844b67-30cb-43cf-a63b-1e7a571e9f0b",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/d11cb2bc-f3da-4cba-89d5-a9738c229997/a5407b19-8759-46a3-b9bf-7a61c117979b.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 0.852119
+  },
+  "predictions": {
+   "harshness_index": "lo",
+   "treble_8k": "hi",
+   "level": "hi"
+  },
+  "measured": {
+   "harshness_index_lo": 0.9518,
+   "harshness_index_hi": 0.4235,
+   "harshness_delta": 0.5283,
+   "treble_delta_db": -0.666,
+   "level_delta_db": -1.39
+  },
+  "lo_played_first": true,
+  "seq": 2
+ },
+ {
+  "role": "strong",
+  "artist": "9255ce58",
+  "excerpt_length_sec": 10.0,
+  "lo": {
+   "track_id": "be3f738b-0427-4fbe-8d84-7caae825f099",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/1c41d212-db25-4fa9-84df-7d1c35dcb518/ad22b6e8-525e-4a98-9b40-bde131412701.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 0.656901
+  },
+  "hi": {
+   "track_id": "bf194bb8-9c26-451d-b4bf-e03be99b6761",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/1c41d212-db25-4fa9-84df-7d1c35dcb518/e2e95cff-bc79-458e-8be4-81ea15e081cc.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 1.0
+  },
+  "predictions": {
+   "harshness_index": "lo",
+   "treble_8k": "lo",
+   "level": "lo"
+  },
+  "measured": {
+   "harshness_index_lo": 0.876,
+   "harshness_index_hi": 0.4791,
+   "harshness_delta": 0.397,
+   "treble_delta_db": 1.053,
+   "level_delta_db": 3.65
+  },
+  "lo_played_first": true,
+  "seq": 3
+ },
+ {
+  "role": "dissoc",
+  "artist": "f1247675",
+  "excerpt_length_sec": 10.0,
+  "lo": {
+   "track_id": "3c68d48b-7113-4097-a4c2-326d3b0c5295",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/5b4d35f0-18cc-488f-8581-74d279c4e24c/f9cae4a4-bf88-402f-a008-05613b59b894.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 0.804452
+  },
+  "hi": {
+   "track_id": "c0e27c5c-e4fa-4599-9d34-53606a8dd0ba",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/5b4d35f0-18cc-488f-8581-74d279c4e24c/a47683d8-8115-40d5-a798-7a3718e0dc7b.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 1.0
+  },
+  "predictions": {
+   "harshness_index": "lo",
+   "treble_8k": "hi",
+   "level": "lo"
+  },
+  "measured": {
+   "harshness_index_lo": 1.2184,
+   "harshness_index_hi": 0.2765,
+   "harshness_delta": 0.9419,
+   "treble_delta_db": -11.877,
+   "level_delta_db": 1.89
+  },
+  "lo_played_first": true,
+  "seq": 4
+ },
+ {
+  "role": "strong",
+  "artist": "e187a11f",
+  "excerpt_length_sec": 10.0,
+  "lo": {
+   "track_id": "39cdcc92-55b6-405a-a437-67cf2406eae2",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/39f7d81f-6433-409f-95c0-e848bfb97d03/67b935ea-8805-4a84-9bd3-f62d7cad6906.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 1.0
+  },
+  "hi": {
+   "track_id": "a5bcecbd-b791-4973-ba4a-9d4765253fb7",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/39f7d81f-6433-409f-95c0-e848bfb97d03/355a17a7-df62-4b8e-a331-fe4165e95003.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 0.936483
+  },
+  "predictions": {
+   "harshness_index": "hi",
+   "treble_8k": "hi",
+   "level": "hi"
+  },
+  "measured": {
+   "harshness_index_lo": 0.0008,
+   "harshness_index_hi": 0.2584,
+   "harshness_delta": -0.2576,
+   "treble_delta_db": -33.769,
+   "level_delta_db": -0.57
+  },
+  "lo_played_first": false,
+  "seq": 5
+ },
+ {
+  "role": "dissoc",
+  "artist": "4682c921",
+  "excerpt_length_sec": 10.0,
+  "lo": {
+   "track_id": "5deaab35-9b03-4527-8ec4-224cc345e096",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/35480a6c-09db-4584-8184-3df8986aecfd/c8980df0-b433-4906-b417-053ebf432910.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 1.0
+  },
+  "hi": {
+   "track_id": "dedb388c-530a-4b22-af88-6477da904b7b",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/35480a6c-09db-4584-8184-3df8986aecfd/e13b4818-fef9-4533-a375-ae19b35873a8.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 0.764716
+  },
+  "predictions": {
+   "harshness_index": "lo",
+   "treble_8k": "hi",
+   "level": "hi"
+  },
+  "measured": {
+   "harshness_index_lo": 0.6134,
+   "harshness_index_hi": 0.3522,
+   "harshness_delta": 0.2612,
+   "treble_delta_db": -0.718,
+   "level_delta_db": -2.33
+  },
+  "lo_played_first": false,
+  "seq": 6
+ },
+ {
+  "role": "strong",
+  "artist": "24642288",
+  "excerpt_length_sec": 10.0,
+  "lo": {
+   "track_id": "8acac3d0-c2ff-418a-b304-44fb2110920d",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/bf3b7881-03ec-4e75-aef8-96c143be7ac0/26aa698c-f17c-4884-b0b3-69cf9658e973.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 1.0
+  },
+  "hi": {
+   "track_id": "e6952493-6fff-40e2-9731-153e02690832",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/bf3b7881-03ec-4e75-aef8-96c143be7ac0/93d2cdc1-d211-4462-bbf5-fb53ffcc5410.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 0.640472
+  },
+  "predictions": {
+   "harshness_index": "lo",
+   "treble_8k": "lo",
+   "level": "hi"
+  },
+  "measured": {
+   "harshness_index_lo": 0.3269,
+   "harshness_index_hi": 0.198,
+   "harshness_delta": 0.1288,
+   "treble_delta_db": 0.537,
+   "level_delta_db": -3.87
+  },
+  "lo_played_first": true,
+  "seq": 7
+ },
+ {
+  "role": "strong",
+  "artist": "f3afc777",
+  "excerpt_length_sec": 10.0,
+  "lo": {
+   "track_id": "77c27e3b-9d67-496e-98d9-9a293f76f965",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/a2b16ae9-7a5f-42a6-a0c5-b94345c7fb9c/965b7ae3-0bbd-4369-be7e-f2c2e54d6b81.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 1.0
+  },
+  "hi": {
+   "track_id": "989645c6-dda3-41f5-a561-b4ba8b8b23ad",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/a2b16ae9-7a5f-42a6-a0c5-b94345c7fb9c/4d004499-87cd-4f2a-b75d-ddbab6941f78.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 0.984011
+  },
+  "predictions": {
+   "harshness_index": "lo",
+   "treble_8k": "lo",
+   "level": "hi"
+  },
+  "measured": {
+   "harshness_index_lo": 0.3904,
+   "harshness_index_hi": 0.0771,
+   "harshness_delta": 0.3132,
+   "treble_delta_db": 28.834,
+   "level_delta_db": -0.14
+  },
+  "lo_played_first": true,
+  "seq": 8
+ },
+ {
+  "role": "strong",
+  "artist": "8ac61c83",
+  "excerpt_length_sec": 10.0,
+  "lo": {
+   "track_id": "0ef0ec28-5d02-4ae0-aa55-8da14a8dff84",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/8f30bc14-fd0b-4162-901b-707d24c8bade/7caab325-d5af-4cb8-97ab-81879ddf8533.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 0.903649
+  },
+  "hi": {
+   "track_id": "63cb83e2-50d5-4b3e-93bf-2c1e3bc4bc14",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/8f30bc14-fd0b-4162-901b-707d24c8bade/593c91c9-d5b4-4a4e-8a7a-b344b98c59a7.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 1.0
+  },
+  "predictions": {
+   "harshness_index": "lo",
+   "treble_8k": "lo",
+   "level": "lo"
+  },
+  "measured": {
+   "harshness_index_lo": 0.1387,
+   "harshness_index_hi": 0.0036,
+   "harshness_delta": 0.1351,
+   "treble_delta_db": 21.51,
+   "level_delta_db": 0.88
+  },
+  "lo_played_first": true,
+  "seq": 9
+ },
+ {
+  "role": "strong",
+  "artist": "76b6bb88",
+  "excerpt_length_sec": 10.0,
+  "lo": {
+   "track_id": "61472198-680e-4b05-8646-519573467ee8",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/4f64736e-a221-40e9-bb23-6155f6da6ec6/eacd386c-bad2-403f-9412-e72fa7f46c22.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 0.866962
+  },
+  "hi": {
+   "track_id": "86b8d2e4-6cb2-431a-8495-b509e0377846",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/4f64736e-a221-40e9-bb23-6155f6da6ec6/7d56bf74-f198-4608-b488-2d1e031f94b1.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 1.0
+  },
+  "predictions": {
+   "harshness_index": "lo",
+   "treble_8k": "lo",
+   "level": "lo"
+  },
+  "measured": {
+   "harshness_index_lo": 0.3296,
+   "harshness_index_hi": 0.1253,
+   "harshness_delta": 0.2042,
+   "treble_delta_db": 11.09,
+   "level_delta_db": 1.24
+  },
+  "lo_played_first": false,
+  "seq": 10
+ },
+ {
+  "role": "strong",
+  "artist": "353a427a",
+  "excerpt_length_sec": 10.0,
+  "lo": {
+   "track_id": "02cafcd8-8140-496b-af03-fe0925a65db9",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/cae12550-f6e0-40a0-b432-c8df1d0b89b5/6427465b-ae35-427b-8cf7-b901faf282c2.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 1.0
+  },
+  "hi": {
+   "track_id": "27cc4917-a348-42c7-b0ef-798f3a4fe094",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/cae12550-f6e0-40a0-b432-c8df1d0b89b5/f1be2106-abb5-48e8-bcc1-007e9b109bac.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 0.935406
+  },
+  "predictions": {
+   "harshness_index": "hi",
+   "treble_8k": "hi",
+   "level": "hi"
+  },
+  "measured": {
+   "harshness_index_lo": 0.0274,
+   "harshness_index_hi": 0.4129,
+   "harshness_delta": -0.3855,
+   "treble_delta_db": -20.867,
+   "level_delta_db": -0.58
+  },
+  "lo_played_first": false,
+  "seq": 11
+ },
+ {
+  "role": "dissoc",
+  "artist": "0432ef0f",
+  "excerpt_length_sec": 10.0,
+  "lo": {
+   "track_id": "29b20bb6-373f-46ec-9715-60ead7df7320",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/71704918-2701-44ba-8036-bf2595cf6b0a/4cc7839f-5765-4b74-9583-c3dcb496b75f.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 1.0
+  },
+  "hi": {
+   "track_id": "c38880e8-5cee-4457-bc86-3b9d659eb7b7",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/71704918-2701-44ba-8036-bf2595cf6b0a/07c1a894-b7d4-4ef2-acaa-d7d152c26831.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 0.822243
+  },
+  "predictions": {
+   "harshness_index": "lo",
+   "treble_8k": "hi",
+   "level": "hi"
+  },
+  "measured": {
+   "harshness_index_lo": 0.3567,
+   "harshness_index_hi": 0.1515,
+   "harshness_delta": 0.2052,
+   "treble_delta_db": -5.318,
+   "level_delta_db": -1.7
+  },
+  "lo_played_first": true,
+  "seq": 12
+ },
+ {
+  "role": "strong",
+  "artist": "0a5feba1",
+  "excerpt_length_sec": 10.0,
+  "lo": {
+   "track_id": "1c14150c-b9ad-4d2e-9aa4-d69acb759ac7",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/aec681cd-594d-4ebb-a5fc-15a42b35188a/fe84408d-f1f0-487b-abae-42996ae87b85.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 1.0
+  },
+  "hi": {
+   "track_id": "5bb5768e-6cec-46d2-b5db-c6b9408335ad",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/aec681cd-594d-4ebb-a5fc-15a42b35188a/88ed8109-7cf7-4b5f-b804-dc31b42bf6a2.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 0.619441
+  },
+  "predictions": {
+   "harshness_index": "hi",
+   "treble_8k": "hi",
+   "level": "hi"
+  },
+  "measured": {
+   "harshness_index_lo": 0.0315,
+   "harshness_index_hi": 0.2616,
+   "harshness_delta": -0.2301,
+   "treble_delta_db": -63.811,
+   "level_delta_db": -4.16
+  },
+  "lo_played_first": false,
+  "seq": 13
+ },
+ {
+  "role": "dissoc",
+  "artist": "6be38b47",
+  "excerpt_length_sec": 10.0,
+  "lo": {
+   "track_id": "113a7b06-ca1e-403c-af3f-d3278892d316",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/efefc5a3-7f92-4f5f-9731-884059ba31af/fc18b654-4cea-4cb0-91d5-eb0bd1e30bae.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 1.0
+  },
+  "hi": {
+   "track_id": "3ba9986a-7646-4c8c-b691-a94b5977bd60",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/efefc5a3-7f92-4f5f-9731-884059ba31af/f73e3e4d-3173-47ab-8904-5edf9aee15a9.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 0.97051
+  },
+  "predictions": {
+   "harshness_index": "lo",
+   "treble_8k": "hi",
+   "level": "hi"
+  },
+  "measured": {
+   "harshness_index_lo": 0.446,
+   "harshness_index_hi": 0.1938,
+   "harshness_delta": 0.2522,
+   "treble_delta_db": -8.226,
+   "level_delta_db": -0.26
+  },
+  "lo_played_first": true,
+  "seq": 14
+ },
+ {
+  "role": "strong",
+  "artist": "6df08523",
+  "excerpt_length_sec": 10.0,
+  "lo": {
+   "track_id": "15108c6d-b58e-4352-b4b1-0defe4fe27e0",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/da25b694-3694-49e7-89f3-8bd973caec70/b3aa12a1-de88-4ddc-9faa-10747eb22c6f.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 0.695024
+  },
+  "hi": {
+   "track_id": "3c083571-2e0b-431e-ad7a-fa36f7af19ff",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/da25b694-3694-49e7-89f3-8bd973caec70/d65ed317-a72a-43fb-80c6-d7ba12830ca5.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 1.0
+  },
+  "predictions": {
+   "harshness_index": "hi",
+   "treble_8k": "hi",
+   "level": "lo"
+  },
+  "measured": {
+   "harshness_index_lo": 0.0494,
+   "harshness_index_hi": 0.5387,
+   "harshness_delta": -0.4893,
+   "treble_delta_db": -12.995,
+   "level_delta_db": 3.16
+  },
+  "lo_played_first": false,
+  "seq": 15
+ },
+ {
+  "role": "strong",
+  "artist": "0a72a448",
+  "excerpt_length_sec": 10.0,
+  "lo": {
+   "track_id": "2ccaedba-a772-4088-a53e-36175a27227f",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/f6c674f2-9738-42f6-817d-d7ef3fdc19a9/69cf2a28-6e56-4b6d-be9f-faab782a47ac.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 0.803526
+  },
+  "hi": {
+   "track_id": "9c31dbf5-9b55-4f2b-acf1-0db4d0172afe",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/f6c674f2-9738-42f6-817d-d7ef3fdc19a9/fff74d73-cc45-480c-a99f-821b81f7acd9.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 1.0
+  },
+  "predictions": {
+   "harshness_index": "lo",
+   "treble_8k": "lo",
+   "level": "lo"
+  },
+  "measured": {
+   "harshness_index_lo": 0.355,
+   "harshness_index_hi": 0.0018,
+   "harshness_delta": 0.3533,
+   "treble_delta_db": 24.897,
+   "level_delta_db": 1.9
+  },
+  "lo_played_first": false,
+  "seq": 16
+ },
+ {
+  "role": "strong",
+  "artist": "b906ea2b",
+  "excerpt_length_sec": 10.0,
+  "lo": {
+   "track_id": "4aa6074b-74e3-4d69-bab5-7afbb6b83248",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/220bf3a2-04a7-40d4-a99b-d6c2a27d2960/9b7a0ce7-3f25-4a9a-bbd9-613bb7951730.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 1.0
+  },
+  "hi": {
+   "track_id": "da2b90a7-0abb-4613-967b-94eab1de96cc",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/220bf3a2-04a7-40d4-a99b-d6c2a27d2960/71e1329a-a9df-40d4-8024-94bca972312d.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 0.800756
+  },
+  "predictions": {
+   "harshness_index": "hi",
+   "treble_8k": "hi",
+   "level": "hi"
+  },
+  "measured": {
+   "harshness_index_lo": 0.0905,
+   "harshness_index_hi": 0.2573,
+   "harshness_delta": -0.1668,
+   "treble_delta_db": -8.363,
+   "level_delta_db": -1.93
+  },
+  "lo_played_first": true,
+  "seq": 17
+ },
+ {
+  "role": "strong",
+  "artist": "bdb25dc2",
+  "excerpt_length_sec": 10.0,
+  "lo": {
+   "track_id": "c000563d-911e-482e-a3fc-3525f2c58026",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/6ac01253-759b-4477-be4f-4d36807a87ae/ad476dff-cd1f-422a-9644-e0da21990ec9.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 1.0
+  },
+  "hi": {
+   "track_id": "ef8892ed-036e-46c0-b513-65268568589f",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/6ac01253-759b-4477-be4f-4d36807a87ae/454dda54-3fee-4bea-a80b-755bda58bf6e.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 0.99426
+  },
+  "predictions": {
+   "harshness_index": "lo",
+   "treble_8k": "lo",
+   "level": "hi"
+  },
+  "measured": {
+   "harshness_index_lo": 0.3023,
+   "harshness_index_hi": 0.0078,
+   "harshness_delta": 0.2945,
+   "treble_delta_db": 27.007,
+   "level_delta_db": -0.05
+  },
+  "lo_played_first": false,
+  "seq": 18
+ },
+ {
+  "role": "dissoc",
+  "artist": "114c8621",
+  "excerpt_length_sec": 10.0,
+  "lo": {
+   "track_id": "69f4a5ef-2359-4c30-8941-d46c9440c5eb",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/773cc6af-defb-4159-85aa-14c3dfcab1f1/14fa60bd-1b3d-4fa0-9452-39a27134b9c6.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 0.784332
+  },
+  "hi": {
+   "track_id": "83531c75-ad02-4f43-962c-93996b488026",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/773cc6af-defb-4159-85aa-14c3dfcab1f1/4bd586cc-5615-4e03-97bd-703aaa16227c.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 1.0
+  },
+  "predictions": {
+   "harshness_index": "hi",
+   "treble_8k": "lo",
+   "level": "lo"
+  },
+  "measured": {
+   "harshness_index_lo": 0.2867,
+   "harshness_index_hi": 1.5614,
+   "harshness_delta": -1.2747,
+   "treble_delta_db": 13.819,
+   "level_delta_db": 2.11
+  },
+  "lo_played_first": false,
+  "seq": 19
+ },
+ {
+  "role": "strong",
+  "artist": "e1a70fcb",
+  "excerpt_length_sec": 10.0,
+  "lo": {
+   "track_id": "564f88ad-6aaf-431b-b6d5-a615cc51b39a",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/24f8c2d9-5c63-45bb-9440-10a6c4324930/c5e19f13-d255-4d15-8334-eb71e3ab5cce.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 0.971628
+  },
+  "hi": {
+   "track_id": "5bfeafd1-9336-40a6-b29e-8812e2cf3488",
+   "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/24f8c2d9-5c63-45bb-9440-10a6c4324930/615f37e8-35a4-48e1-8357-7ea5d30361af.mp3",
+   "excerpt_start_sec": 60.0,
+   "gain": 1.0
+  },
+  "predictions": {
+   "harshness_index": "lo",
+   "treble_8k": "lo",
+   "level": "lo"
+  },
+  "measured": {
+   "harshness_index_lo": 0.28,
+   "harshness_index_hi": 0.0512,
+   "harshness_delta": 0.2287,
+   "treble_delta_db": 4.121,
+   "level_delta_db": 0.25
+  },
+  "lo_played_first": false,
+  "seq": 20
+ }
+]

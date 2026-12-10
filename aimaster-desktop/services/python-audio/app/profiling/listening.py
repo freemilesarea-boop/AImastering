@@ -344,3 +344,240 @@ def describe(result: SeparationResult | None, agreement: float | None = None) ->
             "different features (timing and phase rather than spectrum), not "
             "a bigger listening session.")
     return "\n".join(lines)
+
+
+# ── The 20-pair pre-registered test of a measured proxy ────────────────────
+#
+# The 192-judgement design above is sized for SEARCH: 52 candidate features,
+# ~13 independent questions, so the null's best-of-52 AUC sits at 0.683 and the
+# sample has to be large enough to clear it.
+#
+# If instead ONE ordering is named in advance -- "the engine's 2-5 kHz band
+# measurement says this side is harsher" -- there is nothing to search, and a
+# sign test on 20 pairs is a valid 5% test: P(X>=15 | n=20, p=0.5) = 0.0207.
+# That is a 9x smaller listening session, bought entirely by giving up the
+# freedom to pick the feature afterwards.  Naming the ordering after seeing the
+# verdicts would spend that back, so `validate_proxy` takes the predictions as
+# an argument and never derives them from the judgements.
+#
+# A pass has one more hurdle.  Pairs chosen for a large band difference also
+# tend to differ in level and in overall brightness, and "louder" and
+# "brighter" both read as "harsher" to a listener.  So the same test is run
+# against a DECOY ordering, and agreement that the decoy explains just as well
+# is not evidence for the band measurement.
+
+PREREGISTERED_ALPHA = 0.05
+
+# The agreement rate below which a measured ordering is not worth labelling a
+# catalogue with.  This is a CHOSEN floor, not a derived one: at 0.70 the proxy
+# already contradicts the ear on 3 pairs in 10, and `assign_classes` reads three
+# comparisons per track, so the class a track lands in stops being trustworthy
+# well before the rate reaches chance.  It is named here so that a verdict can
+# say which of two different failures happened, and so moving it is a visible
+# edit rather than a re-reading of the same number.
+USEFUL_AGREEMENT = 0.70
+
+
+def binomial_sf(k: int, n: int, p: float = 0.5) -> float:
+    """P(X >= k) for X ~ Binomial(n, p).  Exact, no scipy."""
+    if k <= 0:
+        return 1.0
+    if k > n:
+        return 0.0
+    return sum(math.comb(n, i) * p ** i * (1.0 - p) ** (n - i)
+               for i in range(k, n + 1))
+
+
+def preregistered_threshold(n: int, alpha: float = PREREGISTERED_ALPHA) -> int | None:
+    """
+    Smallest k with P(X >= k | n, 0.5) < alpha.
+
+    The threshold is a RULE evaluated at the n that survives ties, not a number
+    chosen once and then re-chosen when the n comes out inconvenient.  None
+    means no k clears alpha at this n, i.e. the session is too small to be able
+    to answer -- which is a result, and better delivered than hidden.
+    """
+    for k in range(1, n + 1):
+        if binomial_sf(k, n, 0.5) < alpha:
+            return k
+    return None
+
+
+def agreement_upper_bound(k: int, n: int, level: float = 0.95) -> float:
+    """
+    Exact upper confidence bound on the true agreement rate, by bisection.
+
+    This is what separates "the ordering is wrong" from "the session was too
+    small to tell" -- a distinction a p-value alone cannot make, and the one a
+    verdict gets wrong if it reports only significance.  P(X <= k | p) is
+    decreasing in p, so there is a single crossing to find.
+    """
+    if n <= 0:
+        return 1.0
+    if k >= n:
+        return 1.0
+    tail = 1.0 - level
+    lo, hi = 0.0, 1.0
+    for _ in range(200):
+        mid = (lo + hi) / 2.0
+        # P(X <= k | mid) == 1 - P(X >= k+1 | mid)
+        if 1.0 - binomial_sf(k + 1, n, mid) > tail:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2.0
+
+
+def pairs_needed(
+    true_rate: float,
+    *,
+    power: float = 0.80,
+    alpha: float = PREREGISTERED_ALPHA,
+    limit: int = 1000,
+) -> int | None:
+    """Smallest number of non-tie pairs that would detect `true_rate`."""
+    if true_rate <= 0.5:
+        return None
+    for n in range(2, limit + 1):
+        k = preregistered_threshold(n, alpha)
+        if k is not None and binomial_sf(k, n, true_rate) >= power:
+            return n
+    return None
+
+
+@dataclass
+class ProxyValidation:
+    name: str
+    n_effective: int
+    agree: int
+    disagree: int
+    ties: int
+    p_value: float
+    threshold: int | None
+
+    @property
+    def validates(self) -> bool:
+        return self.p_value < PREREGISTERED_ALPHA
+
+    @property
+    def rate(self) -> float | None:
+        return self.agree / self.n_effective if self.n_effective else None
+
+    @property
+    def upper_bound(self) -> float:
+        return agreement_upper_bound(self.agree, self.n_effective)
+
+    @property
+    def conclusive_null(self) -> bool:
+        """
+        True only when a useful rate has been RULED OUT, not merely missed.
+
+        Without this, a session that ties away half its pairs reports the same
+        verdict as one that genuinely found nothing, and the second verdict --
+        "more pairs will not help" -- is a claim about power that a failed
+        significance test does not support.
+        """
+        return (not self.validates
+                and self.n_effective > 0
+                and self.upper_bound < USEFUL_AGREEMENT)
+
+
+def validate_proxy(
+    judgements: Sequence[Judgement],
+    predictions: dict[tuple[str, str], str],
+    *,
+    name: str = "band 2-5 kHz",
+) -> ProxyValidation:
+    """
+    Sign test of a named ordering against the listener.
+
+    `predictions[(lo_id, hi_id)]` is "lo" or "hi": which side the measurement
+    claims is harsher.  Pairs the judge called "same" carry no sign and are
+    counted as ties, not as agreement and not as disagreement -- a tie is the
+    judge saying the pair does not order, and scoring it either way would be
+    inventing a verdict they declined to give.
+    """
+    agree = disagree = ties = 0
+    for j in judgements:
+        pred = predictions.get((j.track_lo_id, j.track_hi_id))
+        if pred is None:
+            continue
+        if pred not in ("lo", "hi"):
+            raise ValueError(f"prediction must be 'lo' or 'hi', got {pred!r}")
+        if j.verdict == "same":
+            ties += 1
+        elif j.verdict == pred:
+            agree += 1
+        else:
+            disagree += 1
+    n = agree + disagree
+    return ProxyValidation(
+        name=name,
+        n_effective=n,
+        agree=agree,
+        disagree=disagree,
+        ties=ties,
+        p_value=binomial_sf(agree, n, 0.5) if n else 1.0,
+        threshold=preregistered_threshold(n) if n else None,
+    )
+
+
+def describe_validation(
+    primary: ProxyValidation,
+    decoy: ProxyValidation | None = None,
+) -> str:
+    """What the 20-pair session established, including when it established nothing."""
+    lines = [
+        f"{primary.name}: {primary.agree}/{primary.n_effective} agree "
+        f"({primary.ties} called same)",
+        f"  one-sided sign test p = {primary.p_value:.4f}"
+        + (f", pre-registered threshold {primary.threshold}/{primary.n_effective}"
+           if primary.threshold is not None
+           else ", NO threshold clears 5% at this n -- too few pairs to answer"),
+    ]
+    if decoy is not None:
+        lines.append(
+            f"{decoy.name} (decoy): {decoy.agree}/{decoy.n_effective} agree, "
+            f"p = {decoy.p_value:.4f}"
+        )
+
+    if primary.n_effective:
+        lines.append(
+            f"  observed rate {primary.rate:.3f}, 95% upper bound "
+            f"{primary.upper_bound:.3f} (useful floor {USEFUL_AGREEMENT:.2f})"
+        )
+
+    if primary.conclusive_null:
+        lines.append(
+            f"VERDICT: {primary.name} is ruled out. Even the optimistic end of "
+            f"the interval is below the rate the catalogue would need, so more "
+            f"pairs will not rescue it -- the ordering is not what the ear "
+            f"follows. Next move is different features (timing and phase "
+            f"rather than spectrum), not a longer session."
+        )
+    elif not primary.validates:
+        need = pairs_needed(max(primary.rate or 0.0, USEFUL_AGREEMENT))
+        more = ("" if need is None
+                else f" Settling it needs about {need} non-tie pairs "
+                     f"({need - primary.n_effective} more than this session "
+                     f"produced).")
+        why = (f", and {primary.ties} of the pairs were called same and carry "
+               f"no sign" if primary.ties else "")
+        lines.append(
+            f"VERDICT: inconclusive -- not a pass, and not a refutation. The "
+            f"interval still contains rates that would be useful, so this "
+            f"session was too small to decide{why}.{more}"
+        )
+    elif decoy is not None and decoy.validates:
+        lines.append(
+            "VERDICT: ambiguous. The listener agreed with the measurement, but "
+            f"agreed with {decoy.name} too, and the pairs do not separate the "
+            "two. Re-run on pairs matched for that before believing the band."
+        )
+    else:
+        lines.append(
+            "VERDICT: validated at 5%. The catalogue can be labelled by "
+            "measurement from here. Confirm on pairs this session did not use "
+            "before labelling all of it."
+        )
+    return "\n".join(lines)

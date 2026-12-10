@@ -30,6 +30,7 @@ import pytest
 
 np = pytest.importorskip("numpy")
 
+from app.profiling import listening
 from app.profiling.listening import (
     Judgement,
     _auc,
@@ -272,3 +273,238 @@ def test_describe_says_what_to_do_when_the_answer_is_no() -> None:
     )
     assert "78%" in text
     assert "Not enough labelled tracks" in describe(None)
+
+
+# ── The 20-pair pre-registered proxy test ─────────────────────────────────
+
+def _j(lo, hi, verdict, *, artist="a", judge="J", kind="primary", conf=2):
+    return listening.Judgement(track_lo_id=lo, track_hi_id=hi, artist=artist,
+                               verdict=verdict, judge_id=judge,
+                               confidence=conf, kind=kind)
+
+
+def _pairs(n):
+    """n pairs with ids that satisfy lo < hi."""
+    return [(f"t{i:02d}a", f"t{i:02d}b") for i in range(n)]
+
+
+def test_binomial_sf_matches_hand_computed_values():
+    # P(X >= 15 | n=20, p=0.5) is the number the 20-pair design is sold on.
+    assert listening.binomial_sf(15, 20, 0.5) == pytest.approx(0.0206947, abs=1e-7)
+    # One step down must NOT clear 5%, or the threshold is in the wrong place.
+    assert listening.binomial_sf(14, 20, 0.5) == pytest.approx(0.0576592, abs=1e-7)
+    assert listening.binomial_sf(20, 20, 0.5) == pytest.approx(0.5 ** 20, rel=1e-12)
+    assert listening.binomial_sf(0, 20, 0.5) == 1.0
+    assert listening.binomial_sf(21, 20, 0.5) == 0.0
+
+
+def test_binomial_sf_is_a_real_distribution():
+    # Independent of the implementation: the tail at k plus the head below it
+    # must be exactly 1, for every k.
+    n = 13
+    for k in range(0, n + 2):
+        head = sum(math.comb(n, i) * 0.5 ** n for i in range(0, k))
+        assert head + listening.binomial_sf(k, n, 0.5) == pytest.approx(1.0, abs=1e-12)
+
+
+def test_threshold_is_the_smallest_k_that_clears_alpha():
+    for n in range(5, 31):
+        k = listening.preregistered_threshold(n)
+        if k is None:
+            continue
+        assert listening.binomial_sf(k, n, 0.5) < 0.05
+        # smallest: one less must fail, which is what stops the threshold
+        # from drifting down after the verdicts are in
+        assert listening.binomial_sf(k - 1, n, 0.5) >= 0.05
+
+
+def test_twenty_pairs_needs_fifteen():
+    assert listening.preregistered_threshold(20) == 15
+
+
+def test_a_session_too_small_to_answer_says_so():
+    assert listening.preregistered_threshold(4) is None
+    v = listening.validate_proxy([_j("a", "b", "lo")], {("a", "b"): "lo"})
+    assert v.n_effective == 1
+    assert v.threshold is None
+    assert "too few pairs" in listening.describe_validation(v)
+
+
+def test_ties_are_not_counted_as_agreement_or_disagreement():
+    ps = _pairs(20)
+    preds = {p: "lo" for p in ps}
+    js = [_j(lo, hi, "lo") for lo, hi in ps[:12]]
+    js += [_j(lo, hi, "same") for lo, hi in ps[12:]]
+    v = listening.validate_proxy(js, preds)
+    assert (v.agree, v.disagree, v.ties) == (12, 0, 8)
+    assert v.n_effective == 12          # not 20
+    assert v.threshold == 10            # the rule re-evaluated at 12
+    assert v.validates
+
+
+def test_fourteen_of_twenty_does_not_validate():
+    ps = _pairs(20)
+    preds = {p: "lo" for p in ps}
+    js = [_j(lo, hi, "lo") for lo, hi in ps[:14]]
+    js += [_j(lo, hi, "hi") for lo, hi in ps[14:]]
+    v = listening.validate_proxy(js, preds)
+    assert (v.agree, v.disagree) == (14, 6)
+    assert not v.validates
+    out = listening.describe_validation(v)
+    assert "validated at 5%" not in out
+    # 14/20 misses the threshold but does not refute anything: the verdict has
+    # to say which of those two it is, and must not blame ties it did not see.
+    assert "inconclusive" in out
+    assert "0 of the pairs were called same" not in out
+
+
+def test_fifteen_of_twenty_validates():
+    ps = _pairs(20)
+    preds = {p: "lo" for p in ps}
+    js = [_j(lo, hi, "lo") for lo, hi in ps[:15]]
+    js += [_j(lo, hi, "hi") for lo, hi in ps[15:]]
+    v = listening.validate_proxy(js, preds)
+    assert v.validates
+    assert "validated at 5%" in listening.describe_validation(v)
+
+
+def test_predictions_come_from_the_argument_not_the_judgements():
+    # The whole saving of the 20-pair design is that the ordering was named in
+    # advance.  Inverting only the predictions must invert the score; if it
+    # does not, the function is reading the verdicts to decide what it predicted.
+    ps = _pairs(20)
+    js = [_j(lo, hi, "lo") for lo, hi in ps]
+    a = listening.validate_proxy(js, {p: "lo" for p in ps})
+    b = listening.validate_proxy(js, {p: "hi" for p in ps})
+    assert (a.agree, a.disagree) == (20, 0)
+    assert (b.agree, b.disagree) == (0, 20)
+    assert a.validates and not b.validates
+
+
+def test_pairs_without_a_prediction_are_skipped():
+    ps = _pairs(20)
+    js = [_j(lo, hi, "lo") for lo, hi in ps]
+    v = listening.validate_proxy(js, {p: "lo" for p in ps[:6]})
+    assert v.n_effective == 6
+    assert v.ties == 0
+
+
+def test_a_bad_prediction_value_is_refused():
+    with pytest.raises(ValueError):
+        listening.validate_proxy([_j("a", "b", "lo")], {("a", "b"): "louder"})
+
+
+def test_a_decoy_that_also_passes_makes_the_result_ambiguous():
+    ps = _pairs(20)
+    js = [_j(lo, hi, "lo") for lo, hi in ps[:18]] + \
+         [_j(lo, hi, "hi") for lo, hi in ps[18:]]
+    band = listening.validate_proxy(js, {p: "lo" for p in ps}, name="band")
+    loud = listening.validate_proxy(js, {p: "lo" for p in ps}, name="level")
+    assert band.validates and loud.validates
+    out = listening.describe_validation(band, loud)
+    assert "ambiguous" in out
+    assert "validated at 5%" not in out
+
+
+def test_a_decoy_that_fails_leaves_the_result_standing():
+    ps = _pairs(20)
+    js = [_j(lo, hi, "lo") for lo, hi in ps[:18]] + \
+         [_j(lo, hi, "hi") for lo, hi in ps[18:]]
+    band = listening.validate_proxy(js, {p: "lo" for p in ps}, name="band")
+    # decoy predicts the opposite on most pairs, so it should fail
+    loud = listening.validate_proxy(js, {p: "hi" for p in ps}, name="level")
+    assert band.validates and not loud.validates
+    assert "validated at 5%" in listening.describe_validation(band, loud)
+
+
+# ── Telling "ruled out" apart from "too small to tell" ────────────────────
+
+def test_upper_bound_brackets_the_observed_rate():
+    for n in (8, 13, 20, 60):
+        for k in range(0, n + 1):
+            ub = listening.agreement_upper_bound(k, n)
+            assert k / n <= ub + 1e-9, (k, n, ub)
+            assert 0.0 <= ub <= 1.0
+    # a complete sweep cannot be bounded below 1
+    assert listening.agreement_upper_bound(20, 20) == 1.0
+
+
+def test_upper_bound_tightens_as_the_session_grows():
+    # same rate, more pairs -> a narrower claim.  If this ever stops holding,
+    # the bound is not reading n and the power verdict below is decoration.
+    wide = listening.agreement_upper_bound(9, 13)
+    tight = listening.agreement_upper_bound(90, 130)
+    assert wide > tight
+    # 9/13 cannot rule anything out; neither can 90/130, because the rate
+    # ITSELF (0.692) sits at the floor -- a bound can only be below the floor
+    # when the observed rate is.  That is the distinction the verdict needs.
+    assert wide > listening.USEFUL_AGREEMENT
+    assert tight > listening.USEFUL_AGREEMENT
+    assert listening.agreement_upper_bound(65, 130) < listening.USEFUL_AGREEMENT
+
+
+def test_a_tie_heavy_session_is_inconclusive_not_a_refutation():
+    # the shape of the real 20-pair session: 9 agree, 4 disagree, 7 same
+    ps = _pairs(20)
+    preds = {p: "lo" for p in ps}
+    js = [_j(lo, hi, "lo") for lo, hi in ps[:9]]
+    js += [_j(lo, hi, "hi") for lo, hi in ps[9:13]]
+    js += [_j(lo, hi, "same") for lo, hi in ps[13:]]
+    v = listening.validate_proxy(js, preds, name="harshnessIndex")
+    assert (v.agree, v.disagree, v.ties, v.n_effective) == (9, 4, 7, 13)
+    assert not v.validates
+    assert not v.conclusive_null
+    out = listening.describe_validation(v)
+    assert "inconclusive" in out
+    assert "ruled out" not in out
+    assert "more pairs will not" not in out
+
+
+def test_a_wide_clear_null_is_a_refutation():
+    ps = _pairs(120)
+    preds = {p: "lo" for p in ps}
+    js = [_j(lo, hi, "lo") for lo, hi in ps[:60]]
+    js += [_j(lo, hi, "hi") for lo, hi in ps[60:]]
+    v = listening.validate_proxy(js, preds, name="harshnessIndex")
+    assert not v.validates
+    assert v.conclusive_null
+    out = listening.describe_validation(v)
+    assert "ruled out" in out
+    assert "inconclusive" not in out
+
+
+def test_the_inconclusive_verdict_says_how_many_more_pairs():
+    ps = _pairs(20)
+    preds = {p: "lo" for p in ps}
+    js = [_j(lo, hi, "lo") for lo, hi in ps[:9]]
+    js += [_j(lo, hi, "hi") for lo, hi in ps[9:13]]
+    js += [_j(lo, hi, "same") for lo, hi in ps[13:]]
+    out = listening.describe_validation(listening.validate_proxy(js, preds))
+    assert "non-tie pairs" in out
+    assert "more than this session" in out
+
+
+def test_pairs_needed_grows_as_the_effect_shrinks():
+    a = listening.pairs_needed(0.85)
+    b = listening.pairs_needed(0.75)
+    c = listening.pairs_needed(0.65)
+    assert a < b < c
+    assert listening.pairs_needed(0.50) is None
+    assert listening.pairs_needed(0.40) is None
+    # and the n it returns really does reach the power it promises
+    for rate in (0.65, 0.75, 0.85):
+        n = listening.pairs_needed(rate)
+        k = listening.preregistered_threshold(n)
+        assert listening.binomial_sf(k, n, rate) >= 0.80
+
+
+def test_a_pass_is_still_a_pass_once_power_is_considered():
+    ps = _pairs(20)
+    preds = {p: "lo" for p in ps}
+    js = [_j(lo, hi, "lo") for lo, hi in ps[:18]] + \
+         [_j(lo, hi, "hi") for lo, hi in ps[18:]]
+    v = listening.validate_proxy(js, preds)
+    assert v.validates and not v.conclusive_null
+    out = listening.describe_validation(v)
+    assert "validated at 5%" in out
+    assert "inconclusive" not in out and "ruled out" not in out
