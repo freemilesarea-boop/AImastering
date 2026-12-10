@@ -10,21 +10,40 @@ encoded and decoded at five settings.  No one was asked anything.
 
 WHAT WAS MEASURED
 -----------------
-Thresholds were fitted on 20 tracks and scored on 20 the fit never saw, split
-by TRACK -- splitting by file would put one song's clean and damaged halves on
-both sides and score memorisation.
+Thresholds were fitted on 20 tracks and scored on the 20 the fit never saw,
+split by TRACK -- splitting by file would put one song's clean and damaged
+halves on both sides and score memorisation.  Held-out numbers:
 
-    vs MP3 128k   hf_flatness < 0.0814   98%  (0/20 false pos, 1/20 false neg)
-                  cutoff_hz   < 17.1 kHz 98%  (1/20, 0/20)
-    vs AAC 128k   hf_flatness < 0.174    92%  (2/20, 1/20)
-    vs MP3 192k   cutoff_hz   < 19.1 kHz 92%  (3/20, 0/20)
-    vs MP3 320k   best of six             55%
-    vs AAC 256k   best of six             70%
+    cutoff_hz < 17_100 Hz        "damaged"
+        MP3 128k   20/20 = 100% caught
+        AAC 128k    1/20 =   5%            <- misses it, AAC keeps a higher edge
+        MP3 192k    1/20 =   5%            <- misses it
+        lossless    1/20 =   5% false alarm
 
-So this detector finds 128k and 192k and IS BLIND ABOVE THAT.  `verdict` is
-three-valued for that reason: a file it cannot place comes back `None`, never
-"clean".  Calling 320k clean would be the same error as the harshness label
-that claimed a 36 dB difference the audio did not have.
+    cutoff_hz < 19_104 Hz        "suspect", advisory only
+        MP3 128k   20/20 = 100%
+        MP3 192k   20/20 = 100%
+        AAC 128k   19/20 =  95%
+        lossless    3/20 =  15% false alarm
+        MP3 320k    3/20 =  15%            <- same rate as lossless: no signal
+        AAC 256k    3/20 =  15%            <- same rate as lossless: no signal
+
+15% is the FLOOR on false alarms at that recall, not a tuning failure.  Some
+lossless commercial masters simply stop early: the lowest clean top edge in
+the corpus is 15_639 Hz, 6 of 40 clean files sit under 19_104, and MP3 192k
+spans 15_680..18_932 -- straight through the clean distribution.  A spectrum
+cannot tell "mastered dark" from "encoded at 192k", so the loose tier is
+advisory and nothing acts on it automatically.
+
+WHY hf_flatness IS MEASURED BUT NOT USED TO DECIDE
+--------------------------------------------------
+Alone it was the best single feature (98% against MP3 128k).  In combination it
+adds nothing: a sweep over AND / OR / single-feature rules at a 90% recall
+floor landed on `cutoff_hz` alone every time -- the AND threshold it chose
+(0.3313) never binds and the OR threshold (0.0020) never fires.  The first
+version of this file shipped an OR of two thresholds that had each been fitted
+ALONE, and that combination flagged 7 of 40 lossless masters.  It is kept in
+the report because it is informative to a person reading the numbers.
 
 FEATURES THAT FAILED, KEPT HERE SO THEY ARE NOT PROPOSED AGAIN
 --------------------------------------------------------------
@@ -58,10 +77,13 @@ except ImportError:                                        # pragma: no cover
     HAS_NP = False
 
 # Fitted on 20 tracks, scored on 20 held out.  See the table above.
-HF_FLATNESS_HEAVY = 0.0814      # mp3 128k, 98%
-HF_FLATNESS_LOSSY = 0.174       # aac 128k, 92%
-CUTOFF_HEAVY_HZ = 17_100.0      # <=128k, 98%
-CUTOFF_LOSSY_HZ = 19_100.0      # <=192k, 92%
+# Only the cutoff decides; hf_flatness is reported, not thresholded.
+CUTOFF_DAMAGED_HZ = 17_100.0    # MP3 128k 100%, lossless false alarm 5%
+CUTOFF_SUSPECT_HZ = 19_104.0    # +MP3 192k 100%, AAC 128k 95%, false alarm 15%
+
+# The strict threshold has to clear the loudest-edged damaged file in the
+# corpus: MP3 128k topped out at 16_729 Hz.
+_MP3_128_MAX_CUTOFF_HZ = 16_729.0
 
 # Above this the detector has no signal: 320k scored 55% and 256k 70%, so a
 # file that clears the thresholds is UNPLACED rather than clean.
@@ -169,7 +191,7 @@ def measure_codec_features(samples: "np.ndarray", sample_rate: int) -> CodecFeat
         dropout_rate=dropout, cutoff_sd=cutoff_sd, sample_rate=sr,
         # A 44.1 kHz file cannot hold energy above 22.05 kHz, and anything whose
         # own Nyquist sits near the heavy threshold cannot be judged by it.
-        bandwidth_limited=bool(nyq <= CUTOFF_LOSSY_HZ + 1500.0),
+        bandwidth_limited=bool(nyq <= CUTOFF_SUSPECT_HZ + 1500.0),
     )
 
 
@@ -177,8 +199,11 @@ def classify(features: CodecFeatures) -> CodecVerdict:
     """
     Place a file, or refuse to.
 
-    The refusal is the point: 320 kbps scored 55% and AAC 256 kbps 70%, so a
-    file that clears the thresholds has NOT been shown to be clean.
+    Three values, and `False` is not one of them.  Above the suspect threshold
+    the corpus gives no signal at all -- MP3 320k and AAC 256k were flagged at
+    exactly the rate lossless was -- so such a file has NOT been shown to be
+    clean, and saying it is would repeat the defect that made `NOISE_HIGH`
+    useless: a label asserting what the measurement does not support.
     """
     f = features
     if f.bandwidth_limited:
@@ -187,25 +212,29 @@ def classify(features: CodecFeatures) -> CodecVerdict:
             f"샘플레이트 {f.sample_rate} Hz 는 이 판정의 임계값보다 대역폭이 "
             f"낮아, 코덱 손상과 구분할 수 없습니다.", f)
 
-    if f.hf_flatness < HF_FLATNESS_HEAVY or f.cutoff_hz < CUTOFF_HEAVY_HZ:
+    if f.cutoff_hz < CUTOFF_DAMAGED_HZ:
         return CodecVerdict(
-            True, "심한 코덱 손상 (128 kbps 급)",
-            f"고역 평탄도 {f.hf_flatness:.4f} (임계 {HF_FLATNESS_HEAVY}), "
-            f"컷오프 {f.cutoff_hz:.0f} Hz (임계 {CUTOFF_HEAVY_HZ:.0f}). "
-            f"검증 정확도 98% (held-out 20곡).", f)
+            True, "코덱 손상 (MP3 128 kbps 급)",
+            f"고역이 {f.cutoff_hz:.0f} Hz 에서 끊깁니다 (임계 "
+            f"{CUTOFF_DAMAGED_HZ:.0f}). held-out 20곡에서 MP3 128k 를 "
+            f"20/20 잡고 무손실 오탐 1/20. 고역 평탄도는 {f.hf_flatness:.4f} "
+            f"입니다 (참고값, 판정에는 쓰지 않음).", f)
 
-    if f.hf_flatness < HF_FLATNESS_LOSSY or f.cutoff_hz < CUTOFF_LOSSY_HZ:
+    if f.cutoff_hz < CUTOFF_SUSPECT_HZ:
         return CodecVerdict(
-            True, "코덱 손상 (192 kbps 급 이하)",
-            f"고역 평탄도 {f.hf_flatness:.4f} (임계 {HF_FLATNESS_LOSSY}), "
-            f"컷오프 {f.cutoff_hz:.0f} Hz (임계 {CUTOFF_LOSSY_HZ:.0f}). "
-            f"검증 정확도 92% (held-out 20곡).", f)
+            True, "코덱 손상 의심 (192 kbps 급) — 자동 처리 금지",
+            f"고역이 {f.cutoff_hz:.0f} Hz 에서 끊깁니다 (임계 "
+            f"{CUTOFF_SUSPECT_HZ:.0f}). held-out 에서 MP3 192k 20/20, "
+            f"AAC 128k 19/20 을 잡지만 무손실도 3/20 을 잡습니다. 어둡게 "
+            f"마스터된 무손실 음원과 구분되지 않으므로 사람이 확인해야 "
+            f"합니다.", f)
 
     return CodecVerdict(
         None, "판정 불가 — 손상 없음이 아님",
         f"{BLIND_ABOVE_KBPS} kbps 보다 높은 인코딩은 이 검출기가 구분하지 "
-        f"못합니다 (320 kbps 55%, AAC 256 kbps 70%). 무손실일 수도 있고 "
-        f"고비트레이트 손실일 수도 있습니다.", f)
+        f"못합니다 — 코퍼스에서 MP3 320k 와 AAC 256k 가 무손실과 똑같이 "
+        f"3/20 로 걸렸습니다. 무손실일 수도 있고 고비트레이트 손실일 수도 "
+        f"있습니다.", f)
 
 
 def detect_codec_damage(samples: "np.ndarray", sample_rate: int) -> CodecVerdict:
