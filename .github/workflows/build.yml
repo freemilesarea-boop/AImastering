@@ -33,11 +33,25 @@ on:
         default: ''
 
 jobs:
-  # ── Linux (AppImage) ─────────────────────────────────────────────────────────
-  # No codesign required.  ffmpeg-static 7.0.2 binary is bundled — verifies
-  # the active engine works against the same ffmpeg version that the macOS /
-  # Windows runners use, preventing version-skew regressions like the
-  # adynamicequalizer mode enum issue (R2).
+  # ── Checks, on ubuntu ────────────────────────────────────────────────────────
+  # This is NOT the Linux product build any more: no Linux installer ships, and
+  # release-draft no longer takes an asset from here (see its `files:`).  What
+  # it still is: the ONLY job that runs typecheck, lint, the 236 selftests, the
+  # 85-step app smoke with real mouse and keyboard, and the control hit-test.
+  # mac and win run the 22-step packaged smoke and nothing else, so deleting
+  # this job would delete the project's end-to-end coverage — it is what caught
+  # `app.profiling` dragging numpy into an import of three band constants,
+  # which left the engine dead at startup on any interpreter without numpy.
+  #
+  # It keeps the job name `build-linux` on purpose: renaming it would silently
+  # drop whatever required-status-check config points at that name (this
+  # session cannot read branch protection to find out).
+  #
+  # It also still packages, because the packaged smoke runs from inside the
+  # asar it produces, and ffmpeg-static 7.0.2 is bundled here — which is what
+  # verifies the engine against the same ffmpeg version the macOS and Windows
+  # runners use, catching version skew like the adynamicequalizer mode enum
+  # issue (R2).  The artifact is for debugging now, not for release.
   build-linux:
     runs-on: ubuntu-latest
     steps:
@@ -315,15 +329,14 @@ jobs:
       - name: Compute publish flag
         id: pub
         run: |
-          # `never` on a dispatched release is deliberate: release-draft
-          # downloads the artefacts and attaches them itself (including the
-          # latest-*.yml update metadata), so electron-builder publishing on
-          # top would race it for the same release.
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            echo "flag=always" >> "$GITHUB_OUTPUT"
-          else
-            echo "flag=never" >> "$GITHUB_OUTPUT"
-          fi
+          # Always `never` here, on every trigger, because no Linux build
+          # ships.  Dropping the AppImage from release-draft's `files:` is not
+          # enough on its own: on a TAG push this step used to resolve to
+          # `always`, and then electron-builder uploaded the AppImage and
+          # latest-linux.yml to the release itself, past the asset list.  The
+          # package below still runs — the packaged smoke reads the asar it
+          # produces — it just never leaves the runner.
+          echo "flag=never" >> "$GITHUB_OUTPUT"
 
       - name: Package AppImage + deb
         working-directory: aimaster-desktop
@@ -1115,12 +1128,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download Linux AppImage
-        uses: actions/download-artifact@v4
-        with:
-          name: LV-DAW-linux
-          path: artifacts/linux
-
       - name: Download macOS artifacts (arm64 + x64)
         uses: actions/download-artifact@v4
         with:
@@ -1140,7 +1147,6 @@ jobs:
 
       - name: Inspect downloaded artifacts
         run: |
-          echo "── linux ──"; ls -lah artifacts/linux/ || true
           echo "── mac ──";   ls -lah artifacts/mac/   || true
           echo "── win ──";   ls -lah artifacts/win/   || true
 
@@ -1182,9 +1188,14 @@ jobs:
           # workflow_dispatch 트리거 시 tag 가 아직 없으면 softprops 가
           # 현재 commit (workflow run 의 SHA) 에서 자동으로 tag 를 생성한다.
           target_commitish:       ${{ github.sha }}
+          # No Linux build is shipped — nobody runs the app on Linux, so the
+          # AppImage and the .deb were four hundred megabytes of release asset
+          # that nothing downloaded.  The ubuntu JOB stays: it is the only one
+          # that runs typecheck, lint, the 236 selftests, the 85-step app
+          # smoke and the control hit-test, and that smoke is what caught the
+          # engine refusing to start without numpy.  Its artifact is now a
+          # build artifact for debugging, not a release asset.
           files: |
-            artifacts/linux/*.AppImage
-            artifacts/linux/*.deb
             artifacts/mac/*.dmg
             artifacts/mac/*.zip
             artifacts/win/*.exe
