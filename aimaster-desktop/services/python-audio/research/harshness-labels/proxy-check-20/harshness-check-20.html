@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harshness Check</title>
+<style>
+  :root {
+    --bg:#0f1117; --fg:#e8eaf0; --dim:#8b91a3; --line:#272b36;
+    --a:#7dd3fc; --b:#fca5a5; --ok:#86efac; color-scheme:dark;
+  }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      --bg:#fbfbfd; --fg:#15171e; --dim:#5d6474; --line:#e2e5ec;
+      --a:#0369a1; --b:#b91c1c; --ok:#15803d; color-scheme:light;
+    }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);
+    font:15px/1.6 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+  main{max-width:640px;margin:0 auto;padding:28px 16px 48px}
+  h1{font-size:20px;margin:0 0 4px}
+  .sub{color:var(--dim);font-size:13px;margin:0 0 24px}
+  .card{border:1px solid var(--line);border-radius:12px;padding:20px;margin:16px 0}
+  label{display:block;font-size:13px;color:var(--dim);margin:12px 0 4px}
+  input,select{width:100%;padding:9px 11px;border:1px solid var(--line);
+    border-radius:8px;background:transparent;color:var(--fg);font:inherit}
+  button{font:inherit;padding:11px 16px;border:1px solid var(--line);
+    border-radius:9px;background:transparent;color:var(--fg);cursor:pointer}
+  button:hover:not(:disabled){border-color:var(--fg)}
+  button:disabled{opacity:.38;cursor:default}
+  .primary{background:var(--fg);color:var(--bg);border-color:var(--fg);font-weight:600}
+  .row{display:flex;gap:10px;flex-wrap:wrap}
+  .row>button{flex:1;min-width:120px}
+  .big{font-size:17px;padding:20px 16px;font-weight:600}
+  #ba{border-color:var(--a)} #bb{border-color:var(--b)}
+  .bar{height:5px;background:var(--line);border-radius:3px;overflow:hidden;margin:4px 0 20px}
+  .bar>i{display:block;height:100%;background:var(--ok);transition:width .25s}
+  .now{text-align:center;font-size:44px;font-weight:700;letter-spacing:.04em;
+    margin:18px 0 6px;min-height:56px}
+  .nowsub{text-align:center;color:var(--dim);font-size:13px;min-height:20px}
+  .keys{color:var(--dim);font-size:12px;margin-top:14px;text-align:center}
+  .seq{color:var(--dim);font-size:13px}
+  ul{padding-left:20px;color:var(--dim);font-size:13px}
+  li{margin:5px 0}
+  @media (max-width:420px){ .row>button{min-width:100%} }
+</style>
+</head>
+<body>
+<main>
+<h1>지지직 판정 — 20쌍</h1>
+<p class="sub">두 음원 중 <strong>어느 쪽이 더 거친가</strong> 한 가지만 봅니다.
+한 쌍에 10초씩 두 번, 전체 약 10분.</p>
+
+<section id="setup" class="card">
+  <ul>
+    <li>더 <strong>좋은</strong> 곡, 더 <strong>시원한</strong> 곡이 아니라 <strong>더 지지직한</strong> 쪽입니다</li>
+    <li>두 음원은 같은 라우드니스로 맞춰져 재생됩니다 — 큰 쪽이 거칠게 들리는 착각을 막으려고</li>
+    <li>구분이 안 되면 <strong>같음</strong>을 누르세요. 억지로 가르면 그게 잡음이 됩니다</li>
+    <li>중간에 기기나 볼륨을 바꾸지 마세요</li>
+  </ul>
+  <label for="judge">이름 또는 이니셜</label>
+  <input id="judge" placeholder="예: SH" autocomplete="off">
+  <label for="device">청취 기기</label>
+  <select id="device">
+    <option value="">선택</option>
+    <option>스튜디오 모니터</option>
+    <option>헤드폰</option>
+    <option>이어폰</option>
+    <option>노트북 스피커</option>
+    <option>기타</option>
+  </select>
+  <label for="start">시작 번호 (중단한 지점부터 다시 할 때)</label>
+  <input id="start" type="number" min="1" max="20" value="1">
+  <p></p>
+  <button id="begin" class="primary">시작</button>
+</section>
+
+<section id="task" class="card" hidden>
+  <div class="seq"><span id="seq"></span> / 20</div>
+  <div class="bar"><i id="fill" style="width:0"></i></div>
+  <div class="now" id="now">&nbsp;</div>
+  <div class="nowsub" id="nowsub">&nbsp;</div>
+  <p></p>
+  <div class="row">
+    <button id="ba" class="big" disabled>A 가 더 거침</button>
+    <button id="bb" class="big" disabled>B 가 더 거침</button>
+  </div>
+  <div class="row" style="margin-top:10px">
+    <button id="bsame" disabled>같음 / 구분 안 됨</button>
+    <button id="replay" disabled>다시 듣기</button>
+  </div>
+  <label for="conf">확신</label>
+  <select id="conf">
+    <option value="2" selected>보통</option>
+    <option value="3">확실</option>
+    <option value="1">애매</option>
+  </select>
+  <p class="keys">← A &nbsp;·&nbsp; → B &nbsp;·&nbsp; Space 같음 &nbsp;·&nbsp; R 다시듣기</p>
+</section>
+
+<section id="done" class="card" hidden>
+  <h1>끝났습니다</h1>
+  <p class="sub" id="donesub"></p>
+  <button id="dl" class="primary">결과 JSON 받기</button>
+</section>
+
+<section class="card" style="border-style:dashed">
+  <p class="sub" style="margin:0">
+    진행은 브라우저에 저장됩니다. Safari 에서는 저장이 조용히 실패할 수 있으니
+    <strong>Chrome</strong> 을 쓰시고, 중간에 한 번쯤 아래 버튼으로 받아두세요.
+  </p>
+  <p></p>
+  <button id="dl2">지금까지 받기</button>
+</section>
+</main>
+
+<script>
+const PAIRS = [{"seq": 1, "artist": "35da52c8", "kind": "strong", "lo": {"track_id": "7836dc76-a72e-4d4b-84a3-f48778048c3d", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/e5b94c40-4f66-4083-b649-8c102bb7c1ec/f4e2b51d-c809-4096-8b50-26438debdaf8.mp3", "excerpt_start_sec": 60.0, "gain": 0.989692}, "hi": {"track_id": "a83f776d-26bf-4ed9-8c1d-744b06ecf01e", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/e5b94c40-4f66-4083-b649-8c102bb7c1ec/1d1b95a1-7ff8-49e1-bf70-962aad9b295b.mp3", "excerpt_start_sec": 60.0, "gain": 1.0}, "lo_played_first": false, "len": 10.0}, {"seq": 2, "artist": "a2abe3e1", "kind": "dissoc", "lo": {"track_id": "7cca6f6d-adc0-4ff4-80b0-e203abd6fe6f", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/d11cb2bc-f3da-4cba-89d5-a9738c229997/e7a5d4e2-f842-4185-bdb8-8e1dfa1416c5.mp3", "excerpt_start_sec": 60.0, "gain": 1.0}, "hi": {"track_id": "b8844b67-30cb-43cf-a63b-1e7a571e9f0b", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/d11cb2bc-f3da-4cba-89d5-a9738c229997/a5407b19-8759-46a3-b9bf-7a61c117979b.mp3", "excerpt_start_sec": 60.0, "gain": 0.852119}, "lo_played_first": true, "len": 10.0}, {"seq": 3, "artist": "9255ce58", "kind": "strong", "lo": {"track_id": "be3f738b-0427-4fbe-8d84-7caae825f099", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/1c41d212-db25-4fa9-84df-7d1c35dcb518/ad22b6e8-525e-4a98-9b40-bde131412701.mp3", "excerpt_start_sec": 60.0, "gain": 0.656901}, "hi": {"track_id": "bf194bb8-9c26-451d-b4bf-e03be99b6761", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/1c41d212-db25-4fa9-84df-7d1c35dcb518/e2e95cff-bc79-458e-8be4-81ea15e081cc.mp3", "excerpt_start_sec": 60.0, "gain": 1.0}, "lo_played_first": true, "len": 10.0}, {"seq": 4, "artist": "f1247675", "kind": "dissoc", "lo": {"track_id": "3c68d48b-7113-4097-a4c2-326d3b0c5295", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/5b4d35f0-18cc-488f-8581-74d279c4e24c/f9cae4a4-bf88-402f-a008-05613b59b894.mp3", "excerpt_start_sec": 60.0, "gain": 0.804452}, "hi": {"track_id": "c0e27c5c-e4fa-4599-9d34-53606a8dd0ba", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/5b4d35f0-18cc-488f-8581-74d279c4e24c/a47683d8-8115-40d5-a798-7a3718e0dc7b.mp3", "excerpt_start_sec": 60.0, "gain": 1.0}, "lo_played_first": true, "len": 10.0}, {"seq": 5, "artist": "e187a11f", "kind": "strong", "lo": {"track_id": "39cdcc92-55b6-405a-a437-67cf2406eae2", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/39f7d81f-6433-409f-95c0-e848bfb97d03/67b935ea-8805-4a84-9bd3-f62d7cad6906.mp3", "excerpt_start_sec": 60.0, "gain": 1.0}, "hi": {"track_id": "a5bcecbd-b791-4973-ba4a-9d4765253fb7", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/39f7d81f-6433-409f-95c0-e848bfb97d03/355a17a7-df62-4b8e-a331-fe4165e95003.mp3", "excerpt_start_sec": 60.0, "gain": 0.936483}, "lo_played_first": false, "len": 10.0}, {"seq": 6, "artist": "4682c921", "kind": "dissoc", "lo": {"track_id": "5deaab35-9b03-4527-8ec4-224cc345e096", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/35480a6c-09db-4584-8184-3df8986aecfd/c8980df0-b433-4906-b417-053ebf432910.mp3", "excerpt_start_sec": 60.0, "gain": 1.0}, "hi": {"track_id": "dedb388c-530a-4b22-af88-6477da904b7b", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/35480a6c-09db-4584-8184-3df8986aecfd/e13b4818-fef9-4533-a375-ae19b35873a8.mp3", "excerpt_start_sec": 60.0, "gain": 0.764716}, "lo_played_first": false, "len": 10.0}, {"seq": 7, "artist": "24642288", "kind": "strong", "lo": {"track_id": "8acac3d0-c2ff-418a-b304-44fb2110920d", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/bf3b7881-03ec-4e75-aef8-96c143be7ac0/26aa698c-f17c-4884-b0b3-69cf9658e973.mp3", "excerpt_start_sec": 60.0, "gain": 1.0}, "hi": {"track_id": "e6952493-6fff-40e2-9731-153e02690832", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/bf3b7881-03ec-4e75-aef8-96c143be7ac0/93d2cdc1-d211-4462-bbf5-fb53ffcc5410.mp3", "excerpt_start_sec": 60.0, "gain": 0.640472}, "lo_played_first": true, "len": 10.0}, {"seq": 8, "artist": "f3afc777", "kind": "strong", "lo": {"track_id": "77c27e3b-9d67-496e-98d9-9a293f76f965", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/a2b16ae9-7a5f-42a6-a0c5-b94345c7fb9c/965b7ae3-0bbd-4369-be7e-f2c2e54d6b81.mp3", "excerpt_start_sec": 60.0, "gain": 1.0}, "hi": {"track_id": "989645c6-dda3-41f5-a561-b4ba8b8b23ad", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/a2b16ae9-7a5f-42a6-a0c5-b94345c7fb9c/4d004499-87cd-4f2a-b75d-ddbab6941f78.mp3", "excerpt_start_sec": 60.0, "gain": 0.984011}, "lo_played_first": true, "len": 10.0}, {"seq": 9, "artist": "8ac61c83", "kind": "strong", "lo": {"track_id": "0ef0ec28-5d02-4ae0-aa55-8da14a8dff84", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/8f30bc14-fd0b-4162-901b-707d24c8bade/7caab325-d5af-4cb8-97ab-81879ddf8533.mp3", "excerpt_start_sec": 60.0, "gain": 0.903649}, "hi": {"track_id": "63cb83e2-50d5-4b3e-93bf-2c1e3bc4bc14", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/8f30bc14-fd0b-4162-901b-707d24c8bade/593c91c9-d5b4-4a4e-8a7a-b344b98c59a7.mp3", "excerpt_start_sec": 60.0, "gain": 1.0}, "lo_played_first": true, "len": 10.0}, {"seq": 10, "artist": "76b6bb88", "kind": "strong", "lo": {"track_id": "61472198-680e-4b05-8646-519573467ee8", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/4f64736e-a221-40e9-bb23-6155f6da6ec6/eacd386c-bad2-403f-9412-e72fa7f46c22.mp3", "excerpt_start_sec": 60.0, "gain": 0.866962}, "hi": {"track_id": "86b8d2e4-6cb2-431a-8495-b509e0377846", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/4f64736e-a221-40e9-bb23-6155f6da6ec6/7d56bf74-f198-4608-b488-2d1e031f94b1.mp3", "excerpt_start_sec": 60.0, "gain": 1.0}, "lo_played_first": false, "len": 10.0}, {"seq": 11, "artist": "353a427a", "kind": "strong", "lo": {"track_id": "02cafcd8-8140-496b-af03-fe0925a65db9", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/cae12550-f6e0-40a0-b432-c8df1d0b89b5/6427465b-ae35-427b-8cf7-b901faf282c2.mp3", "excerpt_start_sec": 60.0, "gain": 1.0}, "hi": {"track_id": "27cc4917-a348-42c7-b0ef-798f3a4fe094", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/cae12550-f6e0-40a0-b432-c8df1d0b89b5/f1be2106-abb5-48e8-bcc1-007e9b109bac.mp3", "excerpt_start_sec": 60.0, "gain": 0.935406}, "lo_played_first": false, "len": 10.0}, {"seq": 12, "artist": "0432ef0f", "kind": "dissoc", "lo": {"track_id": "29b20bb6-373f-46ec-9715-60ead7df7320", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/71704918-2701-44ba-8036-bf2595cf6b0a/4cc7839f-5765-4b74-9583-c3dcb496b75f.mp3", "excerpt_start_sec": 60.0, "gain": 1.0}, "hi": {"track_id": "c38880e8-5cee-4457-bc86-3b9d659eb7b7", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/71704918-2701-44ba-8036-bf2595cf6b0a/07c1a894-b7d4-4ef2-acaa-d7d152c26831.mp3", "excerpt_start_sec": 60.0, "gain": 0.822243}, "lo_played_first": true, "len": 10.0}, {"seq": 13, "artist": "0a5feba1", "kind": "strong", "lo": {"track_id": "1c14150c-b9ad-4d2e-9aa4-d69acb759ac7", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/aec681cd-594d-4ebb-a5fc-15a42b35188a/fe84408d-f1f0-487b-abae-42996ae87b85.mp3", "excerpt_start_sec": 60.0, "gain": 1.0}, "hi": {"track_id": "5bb5768e-6cec-46d2-b5db-c6b9408335ad", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/aec681cd-594d-4ebb-a5fc-15a42b35188a/88ed8109-7cf7-4b5f-b804-dc31b42bf6a2.mp3", "excerpt_start_sec": 60.0, "gain": 0.619441}, "lo_played_first": false, "len": 10.0}, {"seq": 14, "artist": "6be38b47", "kind": "dissoc", "lo": {"track_id": "113a7b06-ca1e-403c-af3f-d3278892d316", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/efefc5a3-7f92-4f5f-9731-884059ba31af/fc18b654-4cea-4cb0-91d5-eb0bd1e30bae.mp3", "excerpt_start_sec": 60.0, "gain": 1.0}, "hi": {"track_id": "3ba9986a-7646-4c8c-b691-a94b5977bd60", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/efefc5a3-7f92-4f5f-9731-884059ba31af/f73e3e4d-3173-47ab-8904-5edf9aee15a9.mp3", "excerpt_start_sec": 60.0, "gain": 0.97051}, "lo_played_first": true, "len": 10.0}, {"seq": 15, "artist": "6df08523", "kind": "strong", "lo": {"track_id": "15108c6d-b58e-4352-b4b1-0defe4fe27e0", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/da25b694-3694-49e7-89f3-8bd973caec70/b3aa12a1-de88-4ddc-9faa-10747eb22c6f.mp3", "excerpt_start_sec": 60.0, "gain": 0.695024}, "hi": {"track_id": "3c083571-2e0b-431e-ad7a-fa36f7af19ff", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/da25b694-3694-49e7-89f3-8bd973caec70/d65ed317-a72a-43fb-80c6-d7ba12830ca5.mp3", "excerpt_start_sec": 60.0, "gain": 1.0}, "lo_played_first": false, "len": 10.0}, {"seq": 16, "artist": "0a72a448", "kind": "strong", "lo": {"track_id": "2ccaedba-a772-4088-a53e-36175a27227f", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/f6c674f2-9738-42f6-817d-d7ef3fdc19a9/69cf2a28-6e56-4b6d-be9f-faab782a47ac.mp3", "excerpt_start_sec": 60.0, "gain": 0.803526}, "hi": {"track_id": "9c31dbf5-9b55-4f2b-acf1-0db4d0172afe", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/f6c674f2-9738-42f6-817d-d7ef3fdc19a9/fff74d73-cc45-480c-a99f-821b81f7acd9.mp3", "excerpt_start_sec": 60.0, "gain": 1.0}, "lo_played_first": false, "len": 10.0}, {"seq": 17, "artist": "b906ea2b", "kind": "strong", "lo": {"track_id": "4aa6074b-74e3-4d69-bab5-7afbb6b83248", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/220bf3a2-04a7-40d4-a99b-d6c2a27d2960/9b7a0ce7-3f25-4a9a-bbd9-613bb7951730.mp3", "excerpt_start_sec": 60.0, "gain": 1.0}, "hi": {"track_id": "da2b90a7-0abb-4613-967b-94eab1de96cc", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/220bf3a2-04a7-40d4-a99b-d6c2a27d2960/71e1329a-a9df-40d4-8024-94bca972312d.mp3", "excerpt_start_sec": 60.0, "gain": 0.800756}, "lo_played_first": true, "len": 10.0}, {"seq": 18, "artist": "bdb25dc2", "kind": "strong", "lo": {"track_id": "c000563d-911e-482e-a3fc-3525f2c58026", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/6ac01253-759b-4477-be4f-4d36807a87ae/ad476dff-cd1f-422a-9644-e0da21990ec9.mp3", "excerpt_start_sec": 60.0, "gain": 1.0}, "hi": {"track_id": "ef8892ed-036e-46c0-b513-65268568589f", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/6ac01253-759b-4477-be4f-4d36807a87ae/454dda54-3fee-4bea-a80b-755bda58bf6e.mp3", "excerpt_start_sec": 60.0, "gain": 0.99426}, "lo_played_first": false, "len": 10.0}, {"seq": 19, "artist": "114c8621", "kind": "dissoc", "lo": {"track_id": "69f4a5ef-2359-4c30-8941-d46c9440c5eb", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/773cc6af-defb-4159-85aa-14c3dfcab1f1/14fa60bd-1b3d-4fa0-9452-39a27134b9c6.mp3", "excerpt_start_sec": 60.0, "gain": 0.784332}, "hi": {"track_id": "83531c75-ad02-4f43-962c-93996b488026", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/773cc6af-defb-4159-85aa-14c3dfcab1f1/4bd586cc-5615-4e03-97bd-703aaa16227c.mp3", "excerpt_start_sec": 60.0, "gain": 1.0}, "lo_played_first": false, "len": 10.0}, {"seq": 20, "artist": "e1a70fcb", "kind": "strong", "lo": {"track_id": "564f88ad-6aaf-431b-b6d5-a615cc51b39a", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/24f8c2d9-5c63-45bb-9440-10a6c4324930/c5e19f13-d255-4d15-8334-eb71e3ab5cce.mp3", "excerpt_start_sec": 60.0, "gain": 0.971628}, "hi": {"track_id": "5bfeafd1-9336-40a6-b29e-8812e2cf3488", "url": "https://nsoesrvwkxqifjcxzvol.supabase.co/storage/v1/object/public/audio/artist_uploads/24f8c2d9-5c63-45bb-9440-10a6c4324930/615f37e8-35a4-48e1-8357-7ea5d30361af.mp3", "excerpt_start_sec": 60.0, "gain": 1.0}, "lo_played_first": false, "len": 10.0}];
+const KEY = "harshness-proxy-v1";
+const $ = id => document.getElementById(id);
+let judge = "", device = "", idx = 0, results = [], busy = false, shownAt = 0;
+
+const A = new Audio(), B = new Audio();
+[A, B].forEach(el => { el.preload = "auto"; el.crossOrigin = "anonymous"; });
+
+try {
+  const s = JSON.parse(localStorage.getItem(KEY) || "null");
+  if (s && Array.isArray(s.results)) {
+    results = s.results; judge = s.judge || ""; device = s.device || "";
+    if (judge) $("judge").value = judge;
+    if (device) $("device").value = device;
+    $("start").value = Math.min(PAIRS.length, results.length + 1);
+  }
+} catch (e) { /* storage unavailable; the download is the real output */ }
+
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify({ judge, device, results })); }
+  catch (e) { /* see above */ }
+}
+
+function seek(el, src, start, gain) {
+  return new Promise(res => {
+    const go = () => {
+      try { el.currentTime = start; } catch (e) {}
+      el.volume = Math.max(0, Math.min(1, gain));
+      el.play().then(res, res);
+    };
+    if (el.src !== src) {
+      el.src = src;
+      el.addEventListener("loadedmetadata", go, { once: true });
+      el.addEventListener("error", res, { once: true });
+      el.load();
+    } else go();
+  });
+}
+
+function hold(el, sec) {
+  return new Promise(res => {
+    const t = setTimeout(() => { el.pause(); res(); }, sec * 1000);
+    el.addEventListener("ended", () => { clearTimeout(t); res(); }, { once: true });
+  });
+}
+
+async function playPair() {
+  const p = PAIRS[idx];
+  busy = true; setButtons(false);
+  const first = p.lo_played_first ? "lo" : "hi";
+  const order = [first, first === "lo" ? "hi" : "lo"];
+  for (let i = 0; i < 2; i++) {
+    const side = order[i], t = p[side], el = i === 0 ? A : B;
+    $("now").textContent = i === 0 ? "A" : "B";
+    $("nowsub").textContent = `${p.len} 초 재생 중`;
+    await seek(el, t.url, t.excerpt_start_sec, t.gain);
+    await hold(el, p.len);
+    if (i === 0) {
+      $("now").textContent = "·";
+      $("nowsub").textContent = "";
+      await new Promise(r => setTimeout(r, 450));
+    }
+  }
+  $("now").textContent = "?";
+  $("nowsub").textContent = "어느 쪽이 더 거칠었나요";
+  busy = false; setButtons(true);
+  shownAt = Date.now();
+}
+
+function setButtons(on) {
+  ["ba", "bb", "bsame", "replay"].forEach(id => { $(id).disabled = !on; });
+}
+
+function show() {
+  if (idx >= PAIRS.length) return finish();
+  $("seq").textContent = PAIRS[idx].seq;
+  $("fill").style.width = (idx / PAIRS.length * 100) + "%";
+  playPair();
+}
+
+// `side` is the SPEAKER the judge picked.  Translate to lo/hi, which is what
+// the analysis reads; getting this backwards would invert every verdict.
+function record(side) {
+  if (busy) return;
+  const p = PAIRS[idx];
+  const first = p.lo_played_first ? "lo" : "hi";
+  const second = first === "lo" ? "hi" : "lo";
+  const verdict = side === "same" ? "same" : (side === "A" ? first : second);
+  results.push({
+    track_lo_id: p.lo.track_id, track_hi_id: p.hi.track_id,
+    artist: p.artist, verdict, judge_id: judge, listening_device: device,
+    confidence: parseInt($("conf").value, 10), kind: p.kind, seq: p.seq,
+    chose_side: side, lo_played_first: p.lo_played_first,
+    decision_ms: shownAt ? Date.now() - shownAt : null,
+    recorded_at: new Date().toISOString()
+  });
+  save();
+  idx++;
+  show();
+}
+
+function finish() {
+  [A, B].forEach(el => el.pause());
+  $("task").hidden = true;
+  $("done").hidden = false;
+  $("fill").style.width = "100%";
+  const same = results.filter(r => r.verdict === "same").length;
+  $("donesub").textContent =
+    `${results.length} 쌍 기록, 그중 ${same} 쌍은 같음. JSON 을 받아서 보내주세요.`;
+  download();
+}
+
+function download() {
+  const blob = new Blob([JSON.stringify(results, null, 1)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `harshness-proxy-${judge || "judge"}-${results.length}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+$("begin").addEventListener("click", () => {
+  judge = $("judge").value.trim();
+  device = $("device").value;
+  if (!judge) { $("judge").focus(); return; }
+  if (!device) { $("device").focus(); return; }
+  idx = Math.max(0, Math.min(PAIRS.length, parseInt($("start").value, 10) || 1) - 1);
+  results = results.slice(0, idx);
+  save();
+  $("setup").hidden = true;
+  $("task").hidden = false;
+  show();
+});
+$("ba").addEventListener("click", () => record("A"));
+$("bb").addEventListener("click", () => record("B"));
+$("bsame").addEventListener("click", () => record("same"));
+$("replay").addEventListener("click", () => { if (!busy) playPair(); });
+$("dl").addEventListener("click", download);
+$("dl2").addEventListener("click", download);
+document.addEventListener("keydown", e => {
+  if ($("task").hidden || busy) return;
+  if (e.key === "ArrowLeft") { e.preventDefault(); record("A"); }
+  else if (e.key === "ArrowRight") { e.preventDefault(); record("B"); }
+  else if (e.key === " ") { e.preventDefault(); record("same"); }
+  else if (e.key === "r" || e.key === "R") { e.preventDefault(); playPair(); }
+});
+</script>
+</body>
+</html>

@@ -17,15 +17,78 @@ Each preset returns the same shape as `compute_target_profile()` so they
 plug directly into `run_iterative_mastering(target_profile_override=...)`.
 
 Band conventions (from app/mastering/multiband.py):
-    low   :  20 Hz –   200 Hz   (sub + bass body)
-    mid   : 200 Hz –  2000 Hz   (instrument body, low vocal)
-    vocal : 2000 Hz –  5000 Hz  (lead vocal, snare presence)
-    high  : 5000 Hz – 16000 Hz  (cymbals, air, sibilance)
+    sub  :    20 Hz –    45 Hz  (the part that moves air, not the part you hear)
+    low  :    45 Hz –   180 Hz  (bass body)
+    mid  :   180 Hz –  1100 Hz  (instrument body, low vocal)
+    pres :  1100 Hz –  9000 Hz  (lead vocal, snare, presence)
+    air  :  9000 Hz – 20000 Hz  (cymbals, air, sibilance)
 
 Band energy values are *typical* RMS dBFS measurements pulled from a
 representative sample of well-mastered commercial tracks in each genre,
 clamped to a safe range.  They are intentionally conservative — the
 matching loop targets these as a *direction*, not as a hard requirement.
+
+CARRIED ACROSS THE BAND SPLIT, NOT RE-MEASURED.  These values were written for
+the old four-band table (low 20–200, mid 200–2000, vocal 2000–5000, high
+5000–16000).  When the table was re-derived from measurement into the five
+bands above, `derive_eq_correction` kept iterating `BAND_KEYS` and skipping
+keys a target does not name — so `vocal` and `high` became dead letters in
+silence and these presets started correcting two bands out of five.  The keys
+below were converted by the amount the MEASUREMENT moved when the edges moved,
+taken from 100 lossless Billboard Hot 100 masters run through this engine's own
+`measure_band_profile` (the same set shipped as
+profiling/references/billboard-hot100-2026-03-28.reference.json):
+
+    old low   -14.28  ->  new low   -15.38     +1.10 dB
+    old mid   -16.99  ->  new mid   -17.29     +0.29 dB
+    old vocal -27.68  ->  new pres  -23.12     -4.55 dB
+    old high  -30.34  ->  new air   -35.59     +5.25 dB
+
+`sub` IS DELIBERATELY ABSENT and must stay absent until someone measures it per
+genre.  Across those 100 masters the 20–45 Hz band runs p10 -47.50, p50 -27.04,
+p90 -14.60 dBFS: a 32.9 dB spread, the widest of any band by a factor of four.
+Any single number here would be ~16 dB wrong for a third of the chart, and the
+loop would chase it to the clamp every time.  An absent key costs nothing — the
+correction is skipped — and a wrong one costs 4 dB of misplaced bass.  The
+measured five-band target that CAN speak for `sub` is the builtin reference
+profile, which is per-track rather than per-genre; see app/profiling/builtin.py.
+
+AND THE ANCHOR IS MEASURED NOW TOO.  Carrying the numbers across the band
+split left a defect that predated it: `pres` and `air` were 8–10 dB hotter than
+real masters measure, so on real material all eight presets pinned the clamp in
+those two bands — +2.00 dB presence (the protection cap) and +4.00 dB air,
+identically, for every genre.  18 of 32 live cells pinned.  Eight genre presets
+that behave the same way in the top two bands are one preset wearing eight
+labels.
+
+A preset's band numbers are two claims in one: a SHAPE (how this genre differs)
+and an ANCHOR (what absolute energy counts as normal).  The shape is the
+preset's own and nobody measured anything better.  The anchor was never
+measured at all.  So every preset keeps its exact offsets and the whole set
+slides until `streaming_safe` — the one described as always-applicable, the
+conservative default — lands on the chart median:
+
+    low  +3.72    mid  -1.99    pres  -10.72    air  -8.39
+
+That gives a property worth having and worth testing: ON CHART-SHAPED MATERIAL
+`streaming_safe` ASKS FOR NOTHING. +0.00 dB in every band. The conservative
+default leaves an averagely-mastered track alone, which is what conservative
+should mean, and every other preset is a stated distance from that point.
+
+Pinned cells: 18 of 32 → 4 of 32.  The four that remain are genre claims
+rather than a broken anchor — edm_loud and hiphop_punchy want 4 dB more bass
+than a chart median, jazz_natural 4 dB less, acoustic_warm the full presence
+allowance — and the asks per band went from 6/4/1/1 distinct values to 6/4/5/4.
+`pres` and `air` tell the presets apart again.
+
+An alternative anchor, centring the set's MEAN on the chart, pins 3 of 32
+rather than 4.  It was not chosen: it re-centres the presets instead of sliding
+them, so `streaming_safe` would ask for -0.75/-0.25/0.00/-0.25 on material it
+should pass through, and one fewer pinned cell does not buy that.
+
+Still not re-measured per genre: the SHAPES.  They remain the original
+hand-tuned deviations, and `sub` remains unclaimed for the reason above.  See
+tests/test_reference_presets_bands.py.
 """
 from __future__ import annotations
 
@@ -46,7 +109,7 @@ REFERENCE_PRESETS: dict[str, dict[str, Any]] = {
         "targetLufs":     -9.5,
         "targetTruePeak": -1.0,
         "targetLra":      4.0,
-        "targetBands":    {"low": -16.0, "mid": -14.0, "vocal": -18.0, "high": -22.0},
+        "targetBands":    {"low": -13.38, "mid": -16.29, "pres": -24.12, "air": -35.59},
         "targetStereoWidth": 0.45,
         "targetCrestDb":  7.0,
         "sourceReferencePath": "preset:kpop_modern",
@@ -58,7 +121,7 @@ REFERENCE_PRESETS: dict[str, dict[str, Any]] = {
         "targetLufs":     -8.5,
         "targetTruePeak": -1.0,
         "targetLra":      3.5,
-        "targetBands":    {"low": -14.0, "mid": -15.0, "vocal": -19.0, "high": -21.0},
+        "targetBands":    {"low": -11.38, "mid": -17.29, "pres": -25.12, "air": -34.59},
         "targetStereoWidth": 0.50,
         "targetCrestDb":  6.5,
         "sourceReferencePath": "preset:edm_loud",
@@ -70,7 +133,7 @@ REFERENCE_PRESETS: dict[str, dict[str, Any]] = {
         "targetLufs":     -12.0,
         "targetTruePeak": -1.0,
         "targetLra":      7.0,
-        "targetBands":    {"low": -18.0, "mid": -15.0, "vocal": -16.0, "high": -22.0},
+        "targetBands":    {"low": -15.38, "mid": -17.29, "pres": -22.12, "air": -35.59},
         "targetStereoWidth": 0.35,
         "targetCrestDb":  10.0,
         "sourceReferencePath": "preset:pop_ballad",
@@ -82,7 +145,7 @@ REFERENCE_PRESETS: dict[str, dict[str, Any]] = {
         "targetLufs":     -10.0,
         "targetTruePeak": -1.0,
         "targetLra":      5.0,
-        "targetBands":    {"low": -17.0, "mid": -13.0, "vocal": -16.0, "high": -20.0},
+        "targetBands":    {"low": -14.38, "mid": -15.29, "pres": -22.12, "air": -33.59},
         "targetStereoWidth": 0.40,
         "targetCrestDb":  8.0,
         "sourceReferencePath": "preset:rock_modern",
@@ -94,7 +157,7 @@ REFERENCE_PRESETS: dict[str, dict[str, Any]] = {
         "targetLufs":     -9.0,
         "targetTruePeak": -1.0,
         "targetLra":      4.5,
-        "targetBands":    {"low": -13.0, "mid": -16.0, "vocal": -17.0, "high": -23.0},
+        "targetBands":    {"low": -10.38, "mid": -18.29, "pres": -23.12, "air": -36.59},
         "targetStereoWidth": 0.40,
         "targetCrestDb":  7.5,
         "sourceReferencePath": "preset:hiphop_punchy",
@@ -106,7 +169,7 @@ REFERENCE_PRESETS: dict[str, dict[str, Any]] = {
         "targetLufs":     -14.0,
         "targetTruePeak": -1.5,
         "targetLra":      9.0,
-        "targetBands":    {"low": -20.0, "mid": -14.0, "vocal": -15.0, "high": -21.0},
+        "targetBands":    {"low": -17.38, "mid": -16.29, "pres": -21.12, "air": -34.59},
         "targetStereoWidth": 0.30,
         "targetCrestDb":  12.0,
         "sourceReferencePath": "preset:acoustic_warm",
@@ -118,7 +181,7 @@ REFERENCE_PRESETS: dict[str, dict[str, Any]] = {
         "targetLufs":     -16.0,
         "targetTruePeak": -2.0,
         "targetLra":      12.0,
-        "targetBands":    {"low": -22.0, "mid": -16.0, "vocal": -18.0, "high": -23.0},
+        "targetBands":    {"low": -19.38, "mid": -18.29, "pres": -24.12, "air": -36.59},
         "targetStereoWidth": 0.30,
         "targetCrestDb":  14.0,
         "sourceReferencePath": "preset:jazz_natural",
@@ -130,7 +193,7 @@ REFERENCE_PRESETS: dict[str, dict[str, Any]] = {
         "targetLufs":     -14.0,
         "targetTruePeak": -1.0,
         "targetLra":      8.0,
-        "targetBands":    {"low": -18.0, "mid": -15.0, "vocal": -17.0, "high": -22.0},
+        "targetBands":    {"low": -15.38, "mid": -17.29, "pres": -23.12, "air": -35.59},
         "targetStereoWidth": 0.35,
         "targetCrestDb":  10.0,
         "sourceReferencePath": "preset:streaming_safe",
@@ -175,6 +238,30 @@ def get_reference_preset(key: str) -> dict[str, Any] | None:
 
 # ── Auto-recommend a preset based on input profile ──────────────────────────
 
+# ── Recommender thresholds, moved with the band edges ───────────────────────
+#
+# These were literals: `(low - mid) > 2` and `mid > low + 1`.  They are a
+# comparison between two band energies, so they are only meaningful against the
+# band edges they were tuned for -- and the edges moved.
+#
+# Measured on the 100 Billboard masters, `low - mid`:
+#
+#     old bands (20-200 vs 200-2000)    -14.28 - -16.99  =  +2.71 dB
+#     new bands (45-180 vs 180-1100)    -15.38 - -17.29  =  +1.91 dB
+#
+# So the same material reads 0.81 dB less bass-dominant than it used to, and a
+# typical chart master sat at 2.71 (above the old threshold of 2, recommending
+# `hiphop_punchy`) and now sits at 1.91 (below it, recommending `kpop_modern`).
+# The band split would have flipped the recommender's answer for the median
+# chart track without anyone touching the recommender.
+#
+# Both thresholds therefore move by the measured shift, 1.10 - 0.29 = 0.81 dB,
+# which keeps the decision boundary over the same material it was drawn for.
+BAND_SHIFT_LOW_MINUS_MID_DB = 0.81
+BASS_DOMINANCE_DB = round(2.0 - BAND_SHIFT_LOW_MINUS_MID_DB, 2)   # 1.19
+MID_DOMINANCE_DB  = round(1.0 + BAND_SHIFT_LOW_MINUS_MID_DB, 2)   # 1.81
+
+
 def recommend_preset_for_input(input_profile: Any) -> dict[str, Any] | None:
     """
     Best-effort suggestion of a preset based on the input file's existing
@@ -217,11 +304,11 @@ def recommend_preset_for_input(input_profile: Any) -> dict[str, Any] | None:
         # Bass-heavy → hip-hop / k-pop
         if low > mid:
             return _wrap_with_reason(
-                "hiphop_punchy" if (low - mid) > 2 else "kpop_modern",
+                "hiphop_punchy" if (low - mid) > BASS_DOMINANCE_DB else "kpop_modern",
                 f"low band 우세 ({low:.1f} dB) — 힙합/K-Pop 적합",
             )
         # Mid-heavy → rock
-        if mid > low + 1:
+        if mid > low + MID_DOMINANCE_DB:
             return _wrap_with_reason(
                 "rock_modern",
                 f"mid band 우세 ({mid:.1f} dB) — 록 적합",

@@ -10,6 +10,7 @@
 //              EXCEPT KPOP Loud (already aggressive) → limiter only.
 import React, { useCallback, useState } from 'react';
 import type { MasteringStyle, LimiterStrength } from '@aimaster/shared-types';
+import { applyTpCeiling, describeTpCeiling, describeTpWaiver } from '@aimaster/shared-types';
 import { useAppStore } from '../../stores/appStore.js';
 import { useAudioStore } from '../../stores/audioStore.js';
 import StyleCard from './StyleCard.js';
@@ -41,6 +42,7 @@ interface Props {
 
 export default function ChooseView({ onBack }: Props) {
   const setPage = useAppStore((s) => s.setPage);
+  const notify = useAppStore((s) => s.notify);
   const updateOptions = useAudioStore((s) => s.updateOptions);
 
   const [style, setStyle] = useState<StyleChoice | null>(null);
@@ -53,15 +55,27 @@ export default function ChooseView({ onBack }: Props) {
     // Base loudness: Balanced follows the platform target; loud styles are
     // loudness-driven by the style itself.
     let targetLufs: number;
-    let targetTp: number;
-    if (style === 'kpop_loud')      { targetLufs = -9;  targetTp = -0.8; }
-    else if (style === 'loud')      { targetLufs = -10; targetTp = -1.0; }
-    else                            { targetLufs = target.lufs; targetTp = -1.0; } // balanced
+    let requestedTp: number;
+    if (style === 'kpop_loud')      { targetLufs = -9;  requestedTp = -0.8; }
+    else if (style === 'loud')      { targetLufs = -10; requestedTp = -1.0; }
+    else                            { targetLufs = target.lufs; requestedTp = -1.0; } // balanced
 
     const limiterStrength: LimiterStrength = intensity === 'Strong' ? 'high' : 'medium';
 
     // Strong = +1 LU louder, except KPOP Loud (limiter only).
     if (intensity === 'Strong' && style !== 'kpop_loud') targetLufs += 1;
+
+    // The ceiling comes LAST, from the final target.  It used to be chosen up
+    // there with the style, before this +1 LU, so Balanced on a -14 platform
+    // became a -13 LUFS master still carrying a -1.0 dBTP ceiling.
+    //
+    // The style is passed because KPOP LOUD is waived: it keeps -0.8 dBTP at
+    // -9 LUFS, against the spec and with the chart, on the measurement in
+    // TP_CEILING_WAIVED_STYLES.  Either way the user is told which happened —
+    // tightened, or waived with the risk named.
+    const tp = applyTpCeiling(requestedTp, targetLufs, style);
+    const targetTp = tp.tp;
+    const tpNote = describeTpCeiling(tp) ?? describeTpWaiver(tp);
 
     updateOptions({
       style: style as MasteringStyle,
@@ -70,8 +84,11 @@ export default function ChooseView({ onBack }: Props) {
       limiterStrength,
       quickPreset: undefined,
     });
+    // A tightening is information — the app did the safe thing.  A waiver is a
+    // warning: the app did the thing the user asked for and it carries a risk.
+    if (tpNote) notify(tpNote, tp.waivedCeiling === null ? 'info' : 'warning');
     setPage('mastering');
-  }, [style, intensity, target, updateOptions, setPage]);
+  }, [style, intensity, target, updateOptions, setPage, notify]);
 
   return (
     <div className="h-full overflow-auto px-7 py-8 max-w-[680px] mx-auto w-full">

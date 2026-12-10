@@ -35,13 +35,15 @@ import {
 import { toFileUrl } from '../utils/fileUrl.js';
 import { LouiPresetSlideOver } from '../components/product/LouiPresetSlideOver.js';
 import { getPreset, DEFAULT_PRESET_ID } from '../audio/presets/loui-presets.js';
-import { louiPresetToMasteringOptions } from '../audio/presets/preset-to-options.js';
+import { describeTpCeiling, describeTpWaiver } from '@aimaster/shared-types';
+import { louiPresetToMasteringOptions, presetTpDecision } from '../audio/presets/preset-to-options.js';
 import { getLastUsedPreset, setLastUsedPreset } from '../audio/presets/preset-storage.js';
 import { LouiHomeHero } from '../components/home/LouiHomeHero.js';
 import AlbumPanel from '../components/AlbumPanel.js';
 import { LouiAlbumPresetBar } from '../components/product/LouiAlbumPresetBar.js';
 import { loadSongSettings } from '../audio/session/song-settings.js';
 import { renderSong } from '../audio/session/render-song.js';
+import { parameterModuleName } from '../audio/modules/loui-module-suite.js';
 import { loui, louiAlpha } from '../theme/loui-home.js';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -504,6 +506,11 @@ function MiniPlayer({
 
 // ── Queue item row ────────────────────────────────────────────────────────────
 
+/** A measured number, or a dash when the render path did not measure one. */
+function metricText(v: number | null | undefined, d = 1): string {
+  return typeof v === 'number' && Number.isFinite(v) ? v.toFixed(d) : '—';
+}
+
 function QueueRow({
   item,
   activePlayerId,
@@ -543,10 +550,12 @@ function QueueRow({
         outputPath: result.outputPath,
         sourcePath: item.filePath,
         chain: chainLabel(options.style, options.targetLufs),
+        // Stamped only when measured: an unmeasured value written as a
+        // number is a number somebody will later read as a measurement.
         loudness: {
-          integratedLufs: after?.integratedLufs,
-          lra: after?.lra,
-          truePeakDbtp: after?.truePeakDbtp,
+          ...(typeof after?.integratedLufs === 'number' ? { integratedLufs: after.integratedLufs } : {}),
+          ...(typeof after?.lra === 'number' ? { lra: after.lra } : {}),
+          ...(typeof after?.truePeakDbtp === 'number' ? { truePeakDbtp: after.truePeakDbtp } : {}),
         },
         fallbackTitle: item.fileName.replace(/\.[^.]+$/, ''),
         appVersion: __APP_VERSION__,
@@ -696,6 +705,25 @@ function QueueRow({
               : item.studioSavedAt !== undefined ? '스튜디오 ✓' : '스튜디오'}
           </button>
         )}
+        {/* The toast at the end of the batch is gone in 3.5 s and the
+            question comes back later — "why does track 3 sound different?"
+            So the row keeps the answer.  It appears only when there IS one:
+            a song the album preset reached completely has nothing to say. */}
+        {item.status === 'done' && (item.layered?.kept.length ?? 0) > 0 && (
+          <span
+            className="no-drag shrink-0 text-[11px] font-medium rounded-md px-2 py-1"
+            style={{
+              color: loui.warningAmber,
+              border: `1px solid ${loui.warningAmber}55`,
+              background: `${loui.warningAmber}14`,
+            }}
+            title={`이 곡은 아래 모듈에서 앨범 프리셋 대신 곡 자신의 설정을 썼습니다.\n`
+              + `${(item.layered?.kept ?? []).map(parameterModuleName).join(', ')}\n\n`
+              + '모듈의 파라미터가 하나라도 기본값과 다르면 그 모듈은 곡이 차지한 것으로 보고, '
+              + '앨범 프리셋은 그 모듈을 건너뜁니다. 앨범 프리셋을 따르게 하려면 '
+              + '스튜디오에서 해당 모듈을 기본값으로 되돌리세요.'}
+          >앨범 {item.layered?.kept.length}개 미적용</span>
+        )}
         {(item.status === 'pending' || item.status === 'error') && (
           <button
             onClick={(e) => { e.stopPropagation(); onRemove(item.id); }}
@@ -728,19 +756,42 @@ function QueueRow({
         </p>
       )}
 
+      {/* What the engine noticed about the FILE, as opposed to about the run.
+          `analyze` has always returned these — Korean, written for the user —
+          and until shared-types declared the field nothing could read them.
+          Measured on a mono 22.05 kHz wav: three warnings crossed the wire and
+          the user was told none of them.  Shown here because this is where the
+          file is, and before the master is the only time they are useful. */}
+      {(item.analysis?.warnings?.length ?? 0) > 0 && (
+        <ul
+          data-testid="analysis-warnings"
+          className="mt-1.5 space-y-0.5 text-[11px] leading-snug list-disc pl-4 text-amber-200/80"
+        >
+          {item.analysis!.warnings.map((w) => (
+            <li key={w.code} className={w.level === 'error' ? 'text-red-300' : ''}>
+              {w.userMessage}
+            </li>
+          ))}
+        </ul>
+      )}
+
       {/* Done: LUFS info + download buttons + preview */}
       {item.status === 'done' && item.masteringResult && (
         <>
-          {/* Stats */}
+          {/* Stats.
+              `loudnessAfter` is null when the render path measured nothing,
+              and `lra` is null on the offline chain path, which measures
+              loudness and true peak and not a range.  A dash says that; a
+              0.0 would say the master has no dynamics. */}
           <div className="mt-2 flex gap-3 text-[10px] font-mono text-zinc-600">
             <span>
-              {item.masteringResult.loudnessAfter.integratedLufs.toFixed(1)} LUFS
+              {metricText(item.masteringResult.loudnessAfter?.integratedLufs)} LUFS
             </span>
             <span>
-              TP {item.masteringResult.loudnessAfter.truePeakDbtp.toFixed(1)} dBTP
+              TP {metricText(item.masteringResult.loudnessAfter?.truePeakDbtp)} dBTP
             </span>
             <span>
-              LRA {item.masteringResult.loudnessAfter.lra.toFixed(1)} LU
+              LRA {metricText(item.masteringResult.loudnessAfter?.lra)} LU
             </span>
           </div>
 
@@ -944,6 +995,13 @@ export default function HomePage() {
     setActivePresetId(id);
     setLastUsedPreset(id);
     const o = louiPresetToMasteringOptions(preset);
+    // The preset's ceiling may have been held to what its own loudness
+    // requires, or deliberately left loose because its style is waived.  Say
+    // which rather than changing — or not changing — an export setting in
+    // silence.
+    const tp = presetTpDecision(preset);
+    const note = describeTpCeiling(tp) ?? describeTpWaiver(tp);
+    if (note) notify(note, tp.waivedCeiling === null ? 'info' : 'warning');
     updateOptions({
       style:           o.style,
       targetLufs:      o.targetLufs,
@@ -952,7 +1010,7 @@ export default function HomePage() {
       limiterStrength: o.limiterStrength,
       quickPreset:     undefined,
     });
-  }, [activePresetId, updateOptions]);
+  }, [activePresetId, updateOptions, notify]);
 
   // ── Add files ─────────────────────────────────────────────────────────
   const handleFiles = useCallback((paths: string[]) => {
@@ -1083,6 +1141,10 @@ export default function HomePage() {
           // So the row can say the saved settings actually reached the
           // render, which is the only way a user can tell.
           renderedPath: rendered.path,
+          // And the same for the album preset: which of its modules this
+          // song took, and which it kept its own.  Only the studio path
+          // layers anything, so `layered` is absent on the classic one.
+          ...(rendered.layered ? { layered: rendered.layered } : {}),
         });
 
       } catch (err) {
@@ -1096,8 +1158,18 @@ export default function HomePage() {
     }
 
     setIsBatchRunning(false);
-    const doneCount = useAudioStore.getState().queue.filter((i) => i.status === 'done').length;
-    if (doneCount > 0) notify(`${doneCount}곡 마스터링 완료`, 'success');
+    const finished = useAudioStore.getState().queue.filter((i) => i.status === 'done');
+    if (finished.length > 0) notify(`${finished.length}곡 마스터링 완료`, 'success');
+    // An album preset is chosen to make one record out of several songs, so
+    // the songs it could NOT reach are the thing worth saying at the end —
+    // and the end is where the user is looking.  One line each, in the same
+    // turn, which is one toast.
+    for (const row of finished) {
+      const kept = row.layered?.kept ?? [];
+      if (kept.length === 0) continue;
+      notify(`${row.fileName} — 앨범 프리셋 미적용: ${kept.map(parameterModuleName).join(', ')}`,
+        'warning');
+    }
   }, [queue, isBatchRunning, options, albumPresetId, updateQueueItem, setIsBatchRunning, notify]);
 
   // Whether the album panel is open.  Local rather than in the store: it is a

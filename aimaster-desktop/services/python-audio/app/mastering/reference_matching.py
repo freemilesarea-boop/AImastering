@@ -35,7 +35,8 @@ from typing import Any
 from app.utils.ffmpeg_wrapper import loudnorm_pass1, FFmpegError
 from app.utils.logger import log
 from app.mastering.multiband import (
-    BAND_DEFINITIONS, BAND_KEYS, measure_band_profile,
+    BAND_DEFINITIONS, BAND_KEYS, measure_band_profile, measure_harshness_index,
+    PRESENCE_PROTECTION_KEY, PRESENCE_MAX_BOOST_DB, presence_boost_limit_db,
 )
 
 try:
@@ -63,6 +64,10 @@ class ReferenceProfile:
     stereoWidth:   float | None        # 0=mono, 1=natural, >1=wide
     lrCorrelation: float | None        # -1..+1
     available:     bool = True
+    # `extract._harshness_index` on this file: 2-5 kHz over the mean of
+    # 700-1500 Hz and 6-10 kHz.  None when it could not be measured, which is
+    # a different fact from 0.0 and the presence limit has to tell them apart.
+    harshnessIndex: float | None = None
 
 
 def _empty_profile(path: str, reason: str) -> ReferenceProfile:
@@ -142,6 +147,10 @@ def analyze_reference(file_path: str) -> ReferenceProfile:
     crest   = peak_db - rms_db if rms > 0 else 0.0
 
     bands  = measure_band_profile(file_path)
+    # Measured here rather than derived from `bands`, because the band ratio
+    # that stands in for it gets the deciding cases 2 right and 2 wrong -- see
+    # `presence_boost_limit_db`.  One extra read of the file per analysis.
+    harsh  = measure_harshness_index(file_path)
     width, corr = _stereo_metrics(data)
 
     return ReferenceProfile(
@@ -157,6 +166,7 @@ def analyze_reference(file_path: str) -> ReferenceProfile:
         stereoWidth=width,
         lrCorrelation=corr,
         available=True,
+        harshnessIndex=(None if harsh is None else round(harsh, 5)),
     )
 
 
@@ -204,6 +214,10 @@ def compute_target_profile(
         "targetBands":    dict(reference.bands),
         "targetStereoWidth":   reference.stereoWidth,
         "targetCrestDb":  reference.crestDb,
+        # Carried so the presence limit can use the better of its two
+        # instruments.  A user-supplied reference then limits presence by its
+        # OWN harshness, which is the whole point of supplying one.
+        "targetHarshness": reference.harshnessIndex,
         "sourceReferencePath": reference.path,
     }
 
@@ -449,7 +463,10 @@ def compare_input_vs_reference(
     ref_norm = _normalise(ref_bands)
 
     biggest_offender: tuple[str, float] | None = None
-    for k in ("low", "mid", "vocal", "high"):
+    # Was the four band names spelled out.  A spelled-out list silently
+    # stops covering the bands when the band table changes, so it reads
+    # the table instead.
+    for k in BAND_KEYS:
         if k in in_norm and k in ref_norm:
             diff = abs(in_norm[k] - ref_norm[k])
             if biggest_offender is None or diff > biggest_offender[1]:
@@ -509,6 +526,15 @@ def compare_input_vs_reference(
     return warnings
 
 
+def _target_harshness(target: dict[str, Any]) -> float | None:
+    """The target's harshness index, when it carries one."""
+    v = target.get("targetHarshness")
+    try:
+        return None if v is None else float(v)
+    except (TypeError, ValueError):
+        return None
+
+
 def derive_eq_correction(
     input_profile: ReferenceProfile,
     target: dict[str, Any],
@@ -519,9 +545,21 @@ def derive_eq_correction(
     Compute per-band gain delta (dB) needed to push input toward the target.
 
     Each delta = target_band_dB - input_band_dB, clamped to ±max_band_correction_db.
-    We never recommend a vocal-band BOOST greater than +2 dB (vocal protection).
+
+    The presence band gets a second, tighter limit: the measured headroom to the
+    target's own presence balance, so a track is pushed up to what a commercial
+    master has and not past it.  `presence_boost_limit_db` derives it from the
+    two band sets; PRESENCE_MAX_BOOST_DB stands in only when the target names
+    too few bands to measure against.  Cuts are untouched either way.
     """
     target_bands = target.get("targetBands") or {}
+    pres_limit = presence_boost_limit_db(
+        input_profile.bands, target_bands,
+        input_harshness=input_profile.harshnessIndex,
+        reference_harshness=_target_harshness(target),
+    )
+    if pres_limit is None:
+        pres_limit = PRESENCE_MAX_BOOST_DB
     out: dict[str, float] = {}
     for key in BAND_KEYS:
         if key not in target_bands or key not in input_profile.bands:
@@ -530,9 +568,12 @@ def derive_eq_correction(
         # clamp
         max_pos = max_band_correction_db
         max_neg = -max_band_correction_db
-        # Vocal band: never boost more than +2 dB to avoid harshness/sibilance
-        if key == "vocal":
-            max_pos = min(max_pos, 2.0)
+        # Presence band: held to the measured headroom, which is 0.0 for an
+        # input already more presence-forward than the target.  Keyed on the
+        # band table's own constant so renaming the band cannot switch the cap
+        # off without anyone noticing.
+        if key == PRESENCE_PROTECTION_KEY:
+            max_pos = min(max_pos, pres_limit)
         delta = max(max_neg, min(max_pos, delta))
         out[key] = round(delta, 2)
     return out

@@ -252,6 +252,22 @@ def _third_oct_spectrum(samples: np.ndarray, sr: int) -> dict[str, float]:
     return out
 
 
+def harshness_index_for(samples: np.ndarray, sr: int) -> float:
+    """
+    The harshness index of a buffer, by the exact path `extract_profile` uses.
+
+    Public so `multiband.measure_harshness_index` can call it instead of
+    computing its own.  It had its own, and the two disagreed by a factor
+    varying from 0.30 to 4.02 over twelve catalogue tracks -- because this
+    spectrum takes the MEAN power per bin inside each third-octave band while
+    that one summed the band's total, so the two weight a wide band against a
+    narrow one differently and the gap moves with the spectrum's shape.
+    A ratio compared against a reference's ratio has to come from one
+    implementation or it is not a comparison.
+    """
+    return _harshness_index(_third_oct_spectrum(samples, sr))
+
+
 def _band_energy_db(spectrum_db: dict[str, float], band: tuple[float, float]) -> float:
     """Sum of linear band power within [band[0], band[1]] (Hz), returned in dB."""
     lo, hi = band

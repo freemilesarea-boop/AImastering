@@ -22,9 +22,9 @@ Returns a dict layered on top of the last iteration's run_pipeline result:
     "referenceMatch": {
        "overall": 87.5,
        "lufs": 95, "lra": 80, "truePeak": 100,
-       "bands": {"low": 92, "mid": 85, "vocal": 90, "high": 75},
+       "bands": {"sub": 92, "low": 92, "mid": 85, "pres": 90, "air": 75},
        "stereoWidth": 88,
-       "weakestAxis": "band:high",
+       "weakestAxis": "band:air",
        "iterations": 2,
        "perIteration": [...short summary per pass...],
     },
@@ -43,6 +43,7 @@ from typing import Any, Callable
 
 from app.mastering.pipeline import run_pipeline
 from app.mastering.reference_matching import (
+    _target_harshness,
     analyze_reference,
     compute_target_profile,
     compute_match_score,
@@ -51,7 +52,10 @@ from app.mastering.reference_matching import (
     compare_input_vs_reference,
     ReferenceProfile,
 )
-from app.mastering.multiband import build_multiband_eq_chain, BAND_KEYS
+from app.mastering.multiband import (
+    build_multiband_eq_chain, presence_boost_limit_db,
+    BAND_KEYS, PRESENCE_MAX_BOOST_DB, PRESENCE_PROTECTION_KEY,
+)
 from app.utils.logger import log
 
 
@@ -85,6 +89,25 @@ def _refine_band_corrections(
     cap so we don't ping-pong.
     """
     target_bands = target.get("targetBands") or {}
+
+    # The presence limit is recomputed against THIS iteration's input -- the
+    # previous pass's output -- because applying a boost spends the headroom,
+    # so the figure that was right for pass 1 is too loose for pass 2.
+    #
+    # It had no presence protection at all: `derive_eq_correction` limited the
+    # first correction and this function then re-derived it with only the
+    # +-4 dB clamp, so from pass 2 the loop believed it had asked for up to
+    # +4 dB of presence while `build_multiband_eq_chain` was rendering the
+    # capped value.  A feedback loop fed the wrong number about its own output
+    # converges on the wrong place.
+    pres_limit = presence_boost_limit_db(
+        current_output_profile.bands, target_bands,
+        input_harshness=current_output_profile.harshnessIndex,
+        reference_harshness=_target_harshness(target),
+    )
+    if pres_limit is None:
+        pres_limit = PRESENCE_MAX_BOOST_DB
+
     out: dict[str, float] = {}
     for key in BAND_KEYS:
         if key not in current_output_profile.bands or key not in target_bands:
@@ -97,8 +120,19 @@ def _refine_band_corrections(
         proposed = max(prev - MAX_DELTA_GROWTH_DB,
                        min(prev + MAX_DELTA_GROWTH_DB, proposed))
         # Final clamp
-        out[key] = round(max(-4.0, min(4.0, proposed)), 2)
+        hi = min(4.0, pres_limit) if key == PRESENCE_PROTECTION_KEY else 4.0
+        out[key] = round(max(-4.0, min(hi, proposed)), 2)
     return out
+
+
+def _presence_limit_for(profile: ReferenceProfile, target: dict[str, Any]) -> float:
+    """The measured presence headroom for one render, with the fallback applied."""
+    lim = presence_boost_limit_db(
+        profile.bands, target.get("targetBands") or {},
+        input_harshness=profile.harshnessIndex,
+        reference_harshness=_target_harshness(target),
+    )
+    return PRESENCE_MAX_BOOST_DB if lim is None else lim
 
 
 # ── Main orchestrator ──────────────────────────────────────────────────────
@@ -170,7 +204,15 @@ def run_iterative_mastering(
 
     # Initial band corrections derived from input vs target
     band_corrections = derive_eq_correction(input_profile, target)
+    # The presence limit the corrections above were computed with.  It is
+    # carried rather than re-derived at render time so the chain builder cannot
+    # apply a different one than the corrections assumed -- two copies of this
+    # number is how the loop and the renderer end up disagreeing about what was
+    # asked for.
+    presence_limit = _presence_limit_for(input_profile, target)
     log("INFO", f"[iterative] initial band corrections: {band_corrections}")
+    log("INFO", f"[iterative] presence boost limit: +{presence_limit:.2f} dB "
+                f"(measured against the target's presence balance)")
 
     # ── 3. Iterate ──
     iterations: list[dict[str, Any]] = []
@@ -194,6 +236,7 @@ def run_iterative_mastering(
             iter_protection_log: list[dict] = []
             mb_filter, mb_applied = build_multiband_eq_chain(
                 band_corrections, protection_log=iter_protection_log,
+                presence_boost_limit=presence_limit,
             )
             log("INFO", f"[iterative] iter {i}: mb filter={mb_filter or '(empty)'}")
 
@@ -267,6 +310,10 @@ def run_iterative_mastering(
             band_corrections = _refine_band_corrections(
                 band_corrections, out_profile, target,
             )
+            # Spent headroom is gone: re-measure against what this pass
+            # actually produced, so the next render is limited by where the
+            # file is now and not by where it started.
+            presence_limit = _presence_limit_for(out_profile, target)
 
         else:
             # Loop completed all iterations — output_path is iter_max already

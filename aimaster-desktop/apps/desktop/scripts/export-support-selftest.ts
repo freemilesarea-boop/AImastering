@@ -13,7 +13,9 @@ import {
 } from '../src/renderer/audio/engine-bridge/export-parameter-adapter.js';
 import { ALL_MODULE_PARAMETER_DEFS } from '../src/renderer/audio/parameters/module-parameter-definitions.js';
 import { RENDERABLE_MAP_LOOKUP } from '../src/renderer/audio/engine-bridge/renderable-map.js';
-import { getModule } from '../src/renderer/audio/modules/loui-module-suite.js';
+import {
+  LOUI_MODULES, getModule, parameterModuleName,
+} from '../src/renderer/audio/modules/loui-module-suite.js';
 
 interface T { name: string; pass: boolean; detail: string; }
 const results: T[] = [];
@@ -117,6 +119,40 @@ check('summarizeChangedExport buckets correctly', () => {
 
 function eqStr(a: string, b: string, m: string): void { if (a !== b) throw new Error(`${m} — got ${a}, want ${b}`); }
 function eqNum(a: number, b: number, m: string): void { if (a !== b) throw new Error(`${m} — got ${a}, want ${b}`); }
+
+// ── A module has a name, and the name is the one on screen ───────────────
+//
+// The registry is keyed by MODULE id; the parameter state is keyed by
+// `paramModuleId`.  They are not the same key, so a message about parameter
+// modules that printed the key would read "top-rebuild" where the rack says
+// "Top Rebuild" and leave the reader to do the translation.
+
+check('every parameter module has a name, and it is not its id', () => {
+  const ids = Object.keys(ALL_MODULE_PARAMETER_DEFS);
+  assert(ids.length > 0, 'no parameter modules at all');
+  const unnamed = ids.filter((id) => parameterModuleName(id as never) === id);
+  assert(unnamed.length === 0,
+    `${unnamed.length} of ${ids.length} fall through to the id: ${unnamed.join(', ')}`);
+});
+
+check('and the name is the one the rack shows, not a second spelling', () => {
+  // Cross-checked against the registry rather than against a list written
+  // here: a list here would be a third place for the name to live.
+  const mismatched: string[] = [];
+  for (const id of Object.keys(ALL_MODULE_PARAMETER_DEFS)) {
+    const viaRegistry = LOUI_MODULES.find((m) => m.paramModuleId === id)?.displayName;
+    if (viaRegistry !== undefined && viaRegistry !== parameterModuleName(id as never)) {
+      mismatched.push(id);
+    }
+  }
+  assert(mismatched.length === 0, `disagree with the rack: ${mismatched.join(', ')}`);
+});
+
+check('a module with no rack entry is named badly rather than not at all', () => {
+  // A real state while a module is being added.  Returning '' or throwing
+  // would turn a missing name into a missing message.
+  eqStr(parameterModuleName('not-a-module' as never), 'not-a-module', 'fallback');
+});
 
 const passed = results.filter((r) => r.pass).length;
 const failed = results.length - passed;

@@ -109,8 +109,28 @@ export interface AudioFileInfo {
 export interface LoudnessStats {
   integratedLufs: number;
   truePeakDbtp: number;
-  lra: number;
-  shortTermMax: number;
+  /**
+   * Loudness range, or null when the path that produced this master did not
+   * measure one.
+   *
+   * The offline chain renderer (`audio:master-rust-experimental`, which the
+   * Studio path uses) measures integrated LUFS and true peak on its second
+   * pass and nothing else.  It used to hand its own metrics object straight
+   * across as a `LoudnessStats`, so `lra` was undefined while this type said
+   * it was a number, and `lra.toFixed(1)` in the queue row took the whole app
+   * to the error boundary.  Null says "not measured" — the one thing a UI can
+   * render honestly without inventing a 0 dB range.
+   */
+  lra: number | null;
+  /**
+   * Maximum short-term loudness, when the path measured one.
+   *
+   * Optional because no path ever has: the Python engine's `loudnessAfter`
+   * carries integratedLufs / truePeakDbtp / lra / durationSec, and the Rust
+   * renderer carries neither.  It was declared required and nothing read it,
+   * which is the same lie as `lra` with nobody to notice it.
+   */
+  shortTermMax?: number;
 }
 
 export interface AIDetectionResult {
@@ -124,6 +144,62 @@ export interface AIDetectionResult {
   upsampleSuspected: boolean;
 }
 
+/** One thing the engine noticed about a file, in words meant for the user. */
+/**
+ * What the engine says about itself — the slice the app reads.
+ *
+ * `waveform` is the one that matters and the one nothing could see: every
+ * number the app shows that is not a loudness figure (band levels, stereo
+ * width, crest factor, duration) comes from numpy + soundfile inside the
+ * engine, and when those cannot be imported `app/utils/audio_io.py` falls
+ * back and the engine KEEPS ANSWERING — `available: false`, every band at
+ * -120 dB, which the app reports as a damaged file.  Two PyInstaller specs
+ * shipped exactly that, both reached READY, and the only thing that noticed
+ * was a packaging smoke step added afterwards.  The app itself could not ask.
+ */
+export interface EngineEnvInfo {
+  environment?: {
+    waveform?: {
+      available: boolean;
+      numpy: string | null;
+      soundfile: string | null;
+      reason: string | null;
+    };
+    appVersion?: string;
+    ffmpeg?: string | null;
+  };
+}
+
+export interface EngineWarning {
+  /** Machine-readable: NON_STANDARD_SAMPLE_RATE, MONO_INPUT, CLIPPING_DETECTED… */
+  code: string;
+  level: 'info' | 'warning' | 'error' | string;
+  /** Korean, ready to show. */
+  userMessage: string;
+  /** English detail for the log — never shown to the user. */
+  devDetail?: string;
+}
+
+/** Measured state of one audio file, as the engine reports it. */
+export interface WaveformStats {
+  sampleRate: number;
+  channels: number;
+  durationSec: number;
+  rmsDb: { l: number; r: number; overall: number };
+  samplePeakDb: { l: number; r: number; overall: number };
+  dcOffset: { dbL: number; dbR: number; detected: boolean };
+  /** null when the file is mono, or the correlation is not a number. */
+  stereoCorrelation: number | null;
+  lrBalanceDb: number;
+  lrImbalanceDetected: boolean;
+  silenceStartMs: number;
+  silenceEndMs: number;
+  clippingDetected: boolean;
+  clippingSamples: number;
+  spectralBalance: { lowToMidDb: number; highToMidDb: number } | null;
+  warnings: EngineWarning[];
+}
+
 export interface AudioAnalysisResult {
   fileInfo: AudioFileInfo;
   loudness: LoudnessStats;
@@ -131,6 +207,23 @@ export interface AudioAnalysisResult {
   dcOffsetDb: number;
   silenceStartMs: number;
   silenceEndMs: number;
+  /**
+   * What the engine noticed about this file, in Korean, ready to show.
+   *
+   * The engine has always sent this — `analyzer.py` computes it next to the
+   * loudness measurement — and this type did not declare it, so no code could
+   * read it and nothing did.  Measured on a mono 22.05 kHz file: three
+   * warnings crossed the wire ("샘플레이트 22050 Hz는 비권장 값입니다…",
+   * "모노 파일이 입력되었습니다…", WAVEFORM_DETAIL) and the user was told
+   * none of them.  Empty array on a file with nothing worth saying.
+   */
+  warnings: EngineWarning[];
+  /**
+   * The full measured picture of the input, which `dcOffsetDb`,
+   * `silenceStartMs` and `silenceEndMs` above are three fields of.  Also
+   * always sent, also undeclared until now.
+   */
+  waveform?: WaveformStats;
 }
 
 export interface MasteringOptions {
@@ -291,8 +384,15 @@ export interface MasteringResult {
   /** Absolute path to the MP3 preview. Always populated on success. */
   previewPath: string;
   appliedCorrections: string[];
-  loudnessBefore: { integratedLufs: number; truePeakDbtp: number; lra: number };
-  loudnessAfter: LoudnessStats;
+  loudnessBefore: { integratedLufs: number; truePeakDbtp: number; lra: number | null };
+  /**
+   * What the OUTPUT measured, or null when the render path measured nothing.
+   *
+   * Null rather than zeros: a master whose loudness was not measured and a
+   * master measured at 0 LUFS are different facts, and only one of them is
+   * worth showing a user.
+   */
+  loudnessAfter: LoudnessStats | null;
   spectralBalance: { lowToMidDb: number; highToMidDb: number } | null;
   analysisReport: AnalysisReport | null;
   pipelineWarnings: Array<{ code: string; level: string; userMessage: string }>;
@@ -344,6 +444,22 @@ export interface MasteringResult {
    * 항상 활성이며, 모드 무관 보컬 명료도 우선.
    */
   vocalProtection?: VocalProtectionReport;
+
+  /**
+   * The style the engine actually applied, echoed back.
+   *
+   * The UI reads its own request (`options.style`) today, which is the same
+   * value whenever nothing overrode it — this is the authoritative answer,
+   * and it was being sent and dropped.
+   */
+  style?: MasteringStyle | string;
+  /**
+   * Measured state of the file that was written — the same shape `analyze`
+   * reports for the input, so before and after can be compared field by
+   * field.  `spectralBalance` above is derived from it.  Sent on every
+   * master, undeclared until now.
+   */
+  postWaveform?: WaveformStats | null;
 
   /** v3.4 — Ozone-style reference matching result */
   referenceMatch?:    ReferenceMatchReport;
@@ -426,7 +542,7 @@ export interface TargetProfile {
 }
 
 export interface AppliedBandCorrection {
-  band:        'low' | 'mid' | 'vocal' | 'high';
+  band:        'sub' | 'low' | 'mid' | 'pres' | 'air';
   rangeHz:     [number, number];
   centreHz:    number;
   q:           number;
@@ -690,6 +806,7 @@ export const IPC = {
   SETTINGS_OUTPUT_DIR: 'settings:choose-output-dir',
   // System
   FFMPEG_STATUS: 'system:ffmpeg-status',
+  ENGINE_STATUS: 'system:engine-status',
 } as const;
 
 export type IPCChannel = typeof IPC[keyof typeof IPC];
@@ -698,7 +815,32 @@ export type IPCChannel = typeof IPC[keyof typeof IPC];
 
 export interface RPCRequest {
   id: string;
-  method: 'analyze' | 'master' | 'qc_check';
+  /**
+   * The engine's dispatch table, all nine of it (app/main.py HANDLERS).
+   *
+   * This union named three for a long time, which is a stronger statement
+   * than it looks: `bridge.call()` takes `RPCRequest['method']`, so the other
+   * six were not merely uncalled — they were uncallable, and a compile error
+   * was the only thing anyone would have met trying.  Measured by driving all
+   * nine against the shipped binary: every one of them answers.
+   *
+   * `env_info` now has a caller (system:engine-status).  The reference
+   * pipeline — `master_with_reference`, `analyze_reference`,
+   * `list_reference_presets`, `recommend_reference_preset` — and
+   * `export_debug_bundle` still have none; they are listed because being
+   * reachable from the type system is the difference between "a feature that
+   * needs wiring" and "a feature nobody can wire without editing this line".
+   */
+  method:
+    | 'analyze'
+    | 'master'
+    | 'qc_check'
+    | 'env_info'
+    | 'master_with_reference'
+    | 'analyze_reference'
+    | 'list_reference_presets'
+    | 'recommend_reference_preset'
+    | 'export_debug_bundle';
   params: Record<string, unknown>;
 }
 
@@ -991,3 +1133,214 @@ export const LICENSE_ENFORCED = false;
  */
 export const APP_NAME = 'LV DAW';
 
+
+// ── UI 배율 ───────────────────────────────────────────────────────────────────
+//
+// The console is dense on purpose — a mixer strip that says less is a mixer
+// strip you have to open something to read — but density was bought in font
+// size, and the bill came to 521 pieces of text under 11 px, 64 of them at
+// 8 px.  At that size the strip is not dense, it is unreadable, and no amount
+// of layout work fixes a glyph that is too small for the eye looking at it.
+//
+// The fix is not 521 edits.  Electron scales the whole renderer with one call,
+// so the app gets what Cubase has and Logic inherits from the system: a
+// number the user picks once.
+//
+// The steps are listed rather than a range because both ends of this live in
+// different processes — the settings page offers them, the main process
+// validates and applies them — and a range would let the two disagree about
+// what 1.0001 means.  Listed, they cannot.
+export const UI_SCALES: readonly number[] = [0.9, 1, 1.1, 1.25, 1.4, 1.6];
+
+export const DEFAULT_UI_SCALE = 1;
+
+/** Readable name for each step, because "1.25" is not what the user wants to read. */
+export const UI_SCALE_LABELS: Readonly<Record<string, string>> = {
+  '0.9':  '90% — 더 많이',
+  '1':    '100% — 기본',
+  '1.1':  '110%',
+  '1.25': '125% — 권장',
+  '1.4':  '140%',
+  '1.6':  '160% — 가장 크게',
+};
+
+export function isUiScale(v: unknown): v is number {
+  return typeof v === 'number' && UI_SCALES.includes(v);
+}
+
+
+// ── Delivery: true-peak headroom against how loud the master is ───────────────
+
+/**
+ * The playback loudness every major platform normalises toward, and the line
+ * above which a master needs MORE true-peak headroom, not the same amount.
+ *
+ * Quoted from Spotify's own documentation rather than from the figure everyone
+ * repeats (https://support.spotify.com/artists/article/loudness-normalization/):
+ *
+ *     "We adjust tracks to -14 dB LUFS, according to the ITU 1770 standard."
+ *     "Target the loudness level of your master at -14dB integrated LUFS.
+ *      Keep it below -1dB TP (True Peak) max."
+ *     "If your master is louder than -14dB integrated LUFS, keep True Peak
+ *      below -2dB to avoid extra distortion."
+ *
+ * That third sentence is the one no code in this app implemented.  EBU R 128
+ * says the same thing from the other direction — "the True Peak Level of a
+ * programme shall not exceed -1 dBTP", then "Permitted Maximum True Peak
+ * Levels may be LOWER for different distribution systems and data reduction
+ * rates" — and lossy delivery is the normal case, not the exception.
+ *
+ * WHY A PREDICATE AND NOT AN `if`.  Before this, three call sites each picked
+ * a ceiling by hand and none of them looked at the target loudness:
+ *
+ *     ChooseView  kpop_loud   -9 LUFS   -0.8 dBTP   5 LU hot, ceiling LOOSER than -1
+ *     ChooseView  loud       -10 LUFS   -1.0 dBTP   4 LU hot
+ *     ChooseView  balanced   target     -1.0 dBTP
+ *     ResultPage  (QC row)   -14.5      -1.0 dBTP   fixed, whatever the user chose
+ *
+ * Worse, `ChooseView` adds +1 LU for Strong intensity AFTER choosing the
+ * ceiling, so Balanced on a -14 target became a -13 LUFS master — over the
+ * line — still carrying a -1.0 ceiling.  A ceiling has to be derived from the
+ * FINAL target, which is only possible if the derivation is a function.
+ */
+export const NORMALISATION_TARGET_LUFS = -14.0;
+
+/** Ceiling for a master at or below the normalisation target. */
+export const TP_CEILING_DBTP = -1.0;
+
+/** Ceiling for a master louder than it — Spotify's "below -2dB". */
+export const TP_CEILING_HOT_DBTP = -2.0;
+
+/**
+ * The strictest true peak a master at `targetLufs` should be allowed to reach.
+ *
+ * A non-finite target returns the HOT ceiling.  That is deliberate: a target
+ * we cannot read is a target we cannot prove is quiet, and the cost of being
+ * wrong in that direction is 1 dB of headroom rather than audible distortion
+ * on a codec.
+ */
+export function tpCeilingFor(targetLufs: number): number {
+  if (!Number.isFinite(targetLufs)) return TP_CEILING_HOT_DBTP;
+  return targetLufs > NORMALISATION_TARGET_LUFS ? TP_CEILING_HOT_DBTP : TP_CEILING_DBTP;
+}
+
+/**
+ * Styles the hot ceiling does NOT bind, because loudness is what they are for.
+ *
+ * THIS IS A DELIBERATE DEPARTURE FROM THE SPEC QUOTED ABOVE, and it is here
+ * rather than inside `tpCeilingFor` so that it reads as the exception it is.
+ * The spec is not wrong about the physics.  It is wrong about the market.
+ *
+ * Measured, not assumed.  100 lossless commercial masters — the Billboard
+ * Hot 100 of 2026-03-28, the same set shipped as
+ * `profiling/references/billboard-hot100-2026-03-28.reference.json` — give a
+ * true-peak distribution of:
+ *
+ *     p10  -0.06 dBTP      p50  +0.30 dBTP      p90  +0.96 dBTP
+ *
+ * The median chart master is ABOVE zero.  Not near -1, not near -2: over.
+ * More than half of the hundred records this product's users are placed next
+ * to clip their true peak on purpose, and they are all running through the
+ * same lossy codecs the -2.0 figure exists to protect.
+ *
+ * So the rule's cost at -9 LUFS is not theoretical.  Holding a -9 LUFS master
+ * under -2.0 dBTP instead of -0.8 drops its peak-to-loudness ratio from 8.2 to
+ * 7.0 dB, which is 1.2 dB more limiting on the same source — the product would
+ * be trading audible density for an inaudible safety margin nobody the user
+ * competes with is keeping.
+ *
+ * WHY ONLY THIS ONE STYLE.  Every other style's identity is something else
+ * (transparency, warmth, width), so the headroom costs them nothing and the
+ * default should be the safe one.  `kpop_loud` is the single style whose whole
+ * promise is "as loud as the chart".  Keeping the rule on by default and
+ * naming the one exception is the arrangement where adding a style cannot
+ * accidentally opt out: a new id is bound until it is listed here.
+ *
+ * The user is told; see `describeTpWaiver`.  A waived ceiling is a thing the
+ * app knows and the user does not, which is the bug class the block above was
+ * written to kill — the waiver does not get to be silent just because it is
+ * intentional.
+ */
+export const TP_CEILING_WAIVED_STYLES: readonly string[] = ['kpop_loud'];
+
+/** Whether this style is exempt from the hot ceiling. */
+export function isTpCeilingWaived(style: string | null | undefined): boolean {
+  return typeof style === 'string' && TP_CEILING_WAIVED_STYLES.includes(style);
+}
+
+/** What `applyTpCeiling` decided, including what it changed and from what. */
+export interface TpCeilingDecision {
+  /** The ceiling to use. */
+  tp: number;
+  /** The rule's ceiling for this target, whether or not it bound. */
+  ceiling: number;
+  /**
+   * The caller's value, when the rule made it stricter — otherwise null.
+   *
+   * It is returned rather than swallowed so a caller can SAY the ceiling
+   * moved.  Quietly tightening someone's export setting is the same class of
+   * bug as quietly dropping their preset: the app knows something and does
+   * not mention it.
+   */
+  tightenedFrom: number | null;
+  /**
+   * The ceiling a waiver declined to apply — otherwise null.
+   *
+   * Set only when the rule WOULD have moved the caller's value and a style in
+   * `TP_CEILING_WAIVED_STYLES` kept it.  `tightenedFrom` and this are
+   * mutually exclusive by construction: either the rule bound or it was
+   * waived, never both.
+   */
+  waivedCeiling: number | null;
+}
+
+/**
+ * Hold a requested ceiling to the rule, keeping whichever is stricter.
+ *
+ * dBTP is negative-is-safer, so "stricter" is the lower number and a caller
+ * who already asked for -3.0 keeps it.
+ *
+ * `style` is optional and omitting it means "no waiver", so a call site that
+ * does not know the style gets the safe default rather than the loose one.
+ * That is the direction the ambiguity has to fall: a forgotten argument must
+ * not be a way to ship a hot master with no headroom.
+ */
+export function applyTpCeiling(
+  requestedTp: number,
+  targetLufs: number,
+  style?: string | null,
+): TpCeilingDecision {
+  const ceiling = tpCeilingFor(targetLufs);
+  if (!Number.isFinite(requestedTp)) {
+    return { tp: ceiling, ceiling, tightenedFrom: null, waivedCeiling: null };
+  }
+  if (requestedTp <= ceiling) {
+    return { tp: requestedTp, ceiling, tightenedFrom: null, waivedCeiling: null };
+  }
+  if (isTpCeilingWaived(style)) {
+    return { tp: requestedTp, ceiling, tightenedFrom: null, waivedCeiling: ceiling };
+  }
+  return { tp: ceiling, ceiling, tightenedFrom: requestedTp, waivedCeiling: null };
+}
+
+/** One sentence for the user when the rule moved their ceiling, else null. */
+export function describeTpCeiling(d: TpCeilingDecision): string | null {
+  if (d.tightenedFrom === null) return null;
+  return `트루피크 실링을 ${d.tightenedFrom.toFixed(1)} → ${d.tp.toFixed(1)} dBTP 로 내렸습니다 `
+    + `— ${NORMALISATION_TARGET_LUFS.toFixed(0)} LUFS 보다 큰 마스터는 손실 압축에서 왜곡이 생깁니다`;
+}
+
+/**
+ * One sentence for the user when a waiver kept their loose ceiling, else null.
+ *
+ * It names the risk rather than the rule, because the user who picked this
+ * style already decided they want the loudness — what they have not been told
+ * is what it costs on a lossy encode.  A waiver nobody mentions is the same
+ * failure as a clamp nobody mentions, pointed the other way.
+ */
+export function describeTpWaiver(d: TpCeilingDecision): string | null {
+  if (d.waivedCeiling === null) return null;
+  return `트루피크 ${d.tp.toFixed(1)} dBTP 를 그대로 둡니다 `
+    + `— 규격은 ${d.waivedCeiling.toFixed(1)} dBTP 이지만 차트 상위 100곡의 중앙값은 +0.3 dBTP 입니다. `
+    + `음압은 지키고, 손실 압축 왜곡 위험은 감수합니다`;
+}
