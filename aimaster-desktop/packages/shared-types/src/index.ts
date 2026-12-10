@@ -224,6 +224,50 @@ export interface AudioAnalysisResult {
    * always sent, also undeclared until now.
    */
   waveform?: WaveformStats;
+  /**
+   * Lossy-codec damage on the SOURCE, or `null` when it could not be judged.
+   *
+   * Thresholds were fitted on 20 lossless commercial masters and scored on 20
+   * held out: `cutoff < 17_100 Hz` catches MP3 128k 20/20, and the looser
+   * `cutoff < 19_104 Hz` adds MP3 192k 20/20 and AAC 128k 19/20 at a 15% false
+   * alarm rate on lossless.  Above 192 kbps there is no signal at all — MP3
+   * 320k and AAC 256k were flagged at exactly the lossless rate — so the
+   * engine returns `damaged: null` rather than claiming a file is clean.
+   */
+  codecArtifacts?: CodecArtifactVerdict | null;
+}
+
+/** The five measured numbers behind a `CodecArtifactVerdict`. */
+export interface CodecArtifactFeatures {
+  /** Highest frequency still above peak-70 dB. The only one that decides. */
+  cutoffHz: number;
+  slopeTopDbPerOct: number;
+  /**
+   * Spectral flatness above 10 kHz.  Reported, NOT thresholded: alone it was
+   * the best single feature (98% against MP3 128k) and in combination it adds
+   * nothing — a sweep over AND/OR rules at a 90% recall floor landed on the
+   * cutoff every time.  An earlier build thresholded it anyway and flagged 7
+   * of 40 lossless masters.
+   */
+  hfFlatness: number;
+  dropoutRate: number;
+  cutoffSdHz: number;
+  sampleRate: number;
+  /** A file whose own Nyquist sits under the threshold cannot be judged. */
+  bandwidthLimited: boolean;
+}
+
+export interface CodecArtifactVerdict {
+  /**
+   * `true` = damaged, `null` = could not be placed.  Never `false`: nothing in
+   * the corpus supports asserting a file is clean, and saying so would repeat
+   * the defect that made the database's own NOISE_HIGH label worthless.
+   */
+  damaged: boolean | null;
+  /** Korean, ready to show. The loose tier says not to act on it unattended. */
+  label: string;
+  reason: string;
+  features: CodecArtifactFeatures;
 }
 
 export interface MasteringOptions {

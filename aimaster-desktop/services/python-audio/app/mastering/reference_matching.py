@@ -535,16 +535,56 @@ def _target_harshness(target: dict[str, Any]) -> float | None:
         return None
 
 
+def band_level_offset_db(
+    input_bands: dict[str, float],
+    target_bands: dict[str, float],
+) -> float | None:
+    """
+    How much louder the target's bands are than the input's, over their shared
+    keys, as a power sum rather than a mean of dB values.
+
+    None when they share no band.
+    """
+    keys = [k for k in BAND_KEYS if k in input_bands and k in target_bands]
+    if not keys:
+        return None
+    pin = sum(10.0 ** (float(input_bands[k]) / 10.0) for k in keys)
+    ptg = sum(10.0 ** (float(target_bands[k]) / 10.0) for k in keys)
+    if pin <= 0.0 or ptg <= 0.0:
+        return None
+    return 10.0 * math.log10(ptg / pin)
+
+
 def derive_eq_correction(
     input_profile: ReferenceProfile,
     target: dict[str, Any],
     *,
     max_band_correction_db: float = 4.0,
+    level_match: bool = False,
 ) -> dict[str, float]:
     """
     Compute per-band gain delta (dB) needed to push input toward the target.
 
     Each delta = target_band_dB - input_band_dB, clamped to ±max_band_correction_db.
+
+    LEVEL_MATCH, and why the default is False
+    -----------------------------------------
+    The band numbers on both sides are absolute dBFS, and the targets are
+    anchored to chart masters sitting near -8 LUFS.  Inside the iterative loop
+    that is correct, because what it measures is the RENDERED output, already
+    normalised to the target loudness -- the two sides are on the same scale.
+
+    Fed a raw input it is not correct at all: a track at -16 LUFS is below
+    every target in absolute terms, so every band asks for a boost and every
+    band saturates at the clamp.  Measured on a real source, all four bands
+    came back +4.00 dB for all eight presets, which says nothing about the
+    track.  Worse, the loudness stage is going to add that level anyway, so
+    correcting it here would add it twice.
+
+    `level_match=True` removes the common offset first, leaving SHAPE: what the
+    band balance should be, independent of how loud the input happens to be.
+    The deltas are then invariant to a constant gain on the input, which is the
+    property `tests/test_default_path_band_eq.py` holds this to.
 
     The presence band gets a second, tighter limit: the measured headroom to the
     target's own presence balance, so a track is pushed up to what a commercial
@@ -560,11 +600,17 @@ def derive_eq_correction(
     )
     if pres_limit is None:
         pres_limit = PRESENCE_MAX_BOOST_DB
+    offset = 0.0
+    if level_match:
+        measured_offset = band_level_offset_db(input_profile.bands, target_bands)
+        if measured_offset is not None:
+            offset = measured_offset
+
     out: dict[str, float] = {}
     for key in BAND_KEYS:
         if key not in target_bands or key not in input_profile.bands:
             continue
-        delta = float(target_bands[key]) - float(input_profile.bands[key])
+        delta = float(target_bands[key]) - (float(input_profile.bands[key]) + offset)
         # clamp
         max_pos = max_band_correction_db
         max_neg = -max_band_correction_db
