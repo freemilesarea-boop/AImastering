@@ -1342,11 +1342,32 @@ def run_pipeline(
                 # 상쇄되어 LUFS 가 target 에 도달하지 못한다.  이미 1차에서
                 # limiter 가 적용된 신호이므로 보정 단계에는 input gain 불필요.
                 lim_ls = LIMITER_STRENGTHS.get(limiter_strength, LIMITER_STRENGTHS["medium"])
-                lim_out_lin = 10.0 ** (target_tp / 20.0)
+                # `level=disabled`, and the same ISP margin the other two
+                # alimiters in this module use.
+                #
+                # ffmpeg's alimiter has `level` (auto level) ON by default, and
+                # it adds back exactly the headroom its own ceiling creates --
+                # measured as -20*log10(limit) dB, to 0.00 dB at limits of
+                # -0.5, -1.0, -2.0, -2.3 and -3.0 dBTP.  So this pass computed
+                # a gain to land on the target and then undid it: a request for
+                # -11.4 LUFS shipped at -9.4, exactly the 2.0 dB that a -2.0
+                # dBTP ceiling hands back.  Tightening the ceiling made it
+                # WORSE, 1.0 dB at -1.0 and 2.0 dB at -2.0, which is how
+                # tying the ceiling to the target loudness doubled this error
+                # before anyone measured the output.
+                #
+                # The soft clipper is innocent: measured +0.00 LU on its own at
+                # both ceilings.  It was the limiter.
+                #
+                # The margin is the same omission ALIMITER_ISP_MARGIN_DB was
+                # written for -- the main limiter had it, the tonal guard did
+                # not, and this pass is the third site.
+                lim_out_lin = 10.0 ** ((target_tp - ALIMITER_ISP_MARGIN_DB) / 20.0)
                 af = (
                     (corr_chain + "," if corr_chain else "")
                     + f"alimiter=level_in=1.0:level_out=1:limit={lim_out_lin:.6f}"
-                    + f":attack={lim_ls['attack_ms']}:release={lim_ls['release_ms']}:asc=1"
+                    + f":attack={lim_ls['attack_ms']}:release={lim_ls['release_ms']}"
+                    + ":asc=1:level=disabled"
                 )
                 apply_filter_chain(
                     output_path,
