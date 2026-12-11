@@ -354,6 +354,64 @@ def _band_rms_db(mono, sr: int, lo_hz: float, hi_hz: float) -> float:
     return round(20.0 * math.log10(max(rms, 1e-12)), 2)
 
 
+def measure_noise_gap_db(
+    file_path: str,
+    max_seconds: float = 60.0,
+    window_ms: float = 50.0,
+    quantile: float = 0.10,
+) -> dict[str, float]:
+    """{band → how far that band sits ABOVE its own quietest tenth}, in dB.
+
+    A noise floor is what is left when the music stops, and finding it by
+    detecting silence fails on material that never stops.  Taking a quantile of
+    short-window band RMS needs no silence detection: the quiet windows ARE the
+    gaps, and in a track with no gaps the quantile is simply its quietest
+    passage, which is the honest answer to "how low does this band get".
+
+    The RETURNED VALUE IS A GAP, not a level, so it survives a level change --
+    which matters because it is compared against percentiles measured on
+    commercial masters that are 6 dB louder than anything this engine outputs
+    by default.
+
+    What the number does NOT mean: a small gap in `mid` is not noise.  Measured
+    across three corpora, `mid` sits 6-12 dB above its quietest tenth in all of
+    them, because dense material never goes quiet enough there.  The thresholds
+    in genre_guards.py are per band for exactly this reason.
+    """
+    if not HAS_SF:
+        return {}
+    try:
+        data, sr = sf.read(file_path, always_2d=True, dtype="float32")
+    except Exception as exc:
+        log("WARN", f"[multiband] read failed: {exc}")
+        return {}
+    if data.size == 0:
+        return {}
+    mono = np.mean(data[: int(max_seconds * sr)], axis=1).astype(np.float32)
+    win = max(1, int(sr * window_ms / 1000.0))
+    n_win = len(mono) // win
+    if n_win < 10:
+        # Fewer than ten windows is not a distribution; refusing to answer is
+        # better than a quantile over three numbers, which the guard would
+        # then act on.
+        return {}
+    n = len(mono)
+    spec = np.fft.rfft(mono)
+    freqs = np.fft.rfftfreq(n, 1.0 / sr)
+    out: dict[str, float] = {}
+    for key, (lo, hi, _c, _q) in BAND_DEFINITIONS.items():
+        mask = (freqs >= lo) & (freqs <= min(hi, sr / 2.0 - 1.0))
+        spec_band = np.zeros_like(spec)
+        spec_band[mask] = spec[mask]
+        filtered = np.fft.irfft(spec_band, n=n)[: n_win * win]
+        frames = filtered.reshape(n_win, win)
+        rms = np.sqrt(np.mean(frames ** 2, axis=1))
+        floor = max(float(np.quantile(rms, quantile)), 1e-12)
+        overall = max(float(np.sqrt(np.mean(filtered ** 2))), 1e-12)
+        out[key] = round(20.0 * math.log10(overall / floor), 2)
+    return out
+
+
 def measure_band_profile(file_path: str, max_seconds: float = 60.0) -> dict[str, float]:
     """Return {band_key → RMS_dBFS} for every band in BAND_DEFINITIONS."""
     if not HAS_SF:

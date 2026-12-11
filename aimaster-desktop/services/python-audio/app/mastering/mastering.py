@@ -24,6 +24,11 @@ from app.mastering.rc_engine import (
 )
 from app.mastering.iterative import run_iterative_mastering
 from app.mastering.default_band_match import band_match_chain
+from app.mastering.genres import (
+    describe as describe_genre,
+    is_legacy_style,
+    resolve_genre,
+)
 from app.mastering.tp_ceiling import (
     TP_CEILING_DBTP,
     apply_tp_ceiling,
@@ -59,7 +64,22 @@ def master_file(
     """
     input_path  = params["input_path"]
     output_path = params["output_path"]
-    style       = str(params.get("style", "balanced"))
+    # What the caller asked for, and the DSP key the engine's own tables know.
+    #
+    # The six genres are the user-facing choice; the EQ overlay, compressor,
+    # effects and dynamic-EQ tables are still keyed by the seven shipped style
+    # names.  Each of those tables falls back to "balanced" for a name it does
+    # not have, SILENTLY -- so passing "kpop" straight through made every
+    # genre sound identical, which is how this was found: pop and kpop
+    # produced the same five band deltas to the last 0.01 dB.
+    #
+    # `dsp_character` is that translation, and it is a bridge rather than the
+    # destination: the tables keep their names until they are re-tuned per
+    # genre, and re-tuning them in the same change that renamed them would
+    # make it impossible to tell which half altered the sound.
+    requested_style = str(params.get("style", "balanced"))
+    _genre = resolve_genre(requested_style)
+    style = _genre.dsp_character
     # An absent target_lufs means AUTO — the commercial loudness policy resolves
     # it from the measured input. A supplied value is explicit caller intent and
     # is passed through untouched.
@@ -134,12 +154,28 @@ def master_file(
     # measurement that showed two builds producing the same render to the last
     # 24-bit LSB.  Opt-out with band_match=false; name a genre preset with
     # band_target_preset.
+    # The genre decides the target and then vetoes parts of the result.  An
+    # explicit `band_target_preset` still wins, so a caller that knows exactly
+    # which preset it wants is not overruled by a genre guess.
+    genre = _genre
+    if is_legacy_style(requested_style):
+        log("INFO", f"[genre] '{requested_style}' is a retired style name; "
+                    f"mastering as {genre.key}")
+    log("INFO", describe_genre(genre))
+
+    # The genre's air ceiling reaches the base EQ's 12 kHz shelf, which went on
+    # every master with a 2.0 dB floor regardless of how bright the input
+    # already was.
+    if genre.boost_ceiling("air") is not None:
+        pipeline_kwargs["air_boost_ceiling_db"] = genre.boost_ceiling("air")
+
     band_match_enabled = bool(params.get("band_match", True))
     band_preset_name = params.get("band_target_preset")
     if band_match_enabled:
         decision = band_match_chain(
             input_path,
             preset_name=(str(band_preset_name) if band_preset_name else None),
+            genre=(None if band_preset_name else genre),
         )
         if decision["filter"]:
             pipeline_kwargs["reference_eq_correction"] = decision["filter"]
@@ -158,7 +194,7 @@ def master_file(
             log("INFO", f"[band-match] no shaping: {decision['reason'] or 'nothing to do'}")
 
     tp_note = describe_tp_ceiling(_tp_tightened, _tp_ceiling)
-    log("INFO", f"master_file: style={style}, target={pipeline_kwargs['target_lufs']} LUFS / "
+    log("INFO", f"master_file: genre={genre.key} (dsp={style}), target={pipeline_kwargs['target_lufs']} LUFS / "
                 f"{target_tp} dBTP (ceiling {_tp_ceiling}), "
                 f"limiter={pipeline_kwargs['limiter_strength']}, "
                 f"sr={sample_rate}, bits={bit_depth}, ai={apply_ai}, "
@@ -254,7 +290,22 @@ def master_with_reference(
             "params.reference_path or params.target_profile is required"
         )
 
-    style       = str(params.get("style", "balanced"))
+    # What the caller asked for, and the DSP key the engine's own tables know.
+    #
+    # The six genres are the user-facing choice; the EQ overlay, compressor,
+    # effects and dynamic-EQ tables are still keyed by the seven shipped style
+    # names.  Each of those tables falls back to "balanced" for a name it does
+    # not have, SILENTLY -- so passing "kpop" straight through made every
+    # genre sound identical, which is how this was found: pop and kpop
+    # produced the same five band deltas to the last 0.01 dB.
+    #
+    # `dsp_character` is that translation, and it is a bridge rather than the
+    # destination: the tables keep their names until they are re-tuned per
+    # genre, and re-tuning them in the same change that renamed them would
+    # make it impossible to tell which half altered the sound.
+    requested_style = str(params.get("style", "balanced"))
+    _genre = resolve_genre(requested_style)
+    style = _genre.dsp_character
     target_lufs_override = params.get("target_lufs")  # caps reference LUFS if set
     # Same rule as the default path.  Applied here too so the two handlers
     # cannot drift apart again: an override is what decides the ceiling, and

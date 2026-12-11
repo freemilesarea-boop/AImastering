@@ -89,12 +89,27 @@ class EqMove:
 def _build_base_eq(
     low_to_mid_db: float,
     high_to_mid_db: float,
+    air_boost_ceiling_db: float | None = None,
 ) -> tuple[list[str], list[EqMove]]:
     """
     Returns (ffmpeg_filter_parts, eq_moves).
     """
     low_gain = _adaptive_low_boost(low_to_mid_db)
     air_gain = _adaptive_air_boost(high_to_mid_db)
+
+    # The air shelf goes on EVERY master, with a 2.0 dB floor -- see
+    # `_adaptive_air_boost`, whose docstring calls that floor "audible
+    # openness".  On material that is already too bright it is the opposite of
+    # that: measured over 74 AI pop tracks against 95 commercial masters, AI
+    # output sits +4.43 dB above them in the 9-20 kHz band BEFORE this shelf
+    # adds anything.  End to end on an AI jazz master the result was +2.5 dB at
+    # 8-11 kHz, +3.9 at 11-14 and +4.8 at 14-17 against the source's own
+    # balance -- cymbals and hi-hats, exactly the complaint.
+    #
+    # So a genre that must not be brightened can cap it.  None leaves the
+    # shelf exactly as it shipped.
+    if air_boost_ceiling_db is not None:
+        air_gain = min(air_gain, float(air_boost_ceiling_db))
 
     # Upper-bass supplement: 40% of primary, min 0.8 dB
     lo_supp = max(0.8, round(low_gain * 0.40, 1))
@@ -104,17 +119,23 @@ def _build_base_eq(
         f"equalizer=f=120:t=o:w=1.2:g=+{lo_supp:.1f}",
         "equalizer=f=250:t=o:w=1.2:g=-3.0",
         "equalizer=f=320:t=o:w=0.8:g=-1.0",
-        # Air shelf starts at 12kHz to avoid vocal presence range (4-10kHz)
-        f"highshelf=f=12000:g=+{air_gain:.1f}",
     ]
-
     moves = [
         EqMove("Low-end density",        80,    +low_gain, "bell",      adaptive=True),
         EqMove("Upper-bass punch",       120,   +lo_supp,  "bell",      adaptive=True),
         EqMove("Mud removal (main)",     250,   -3.0,      "bell"),
         EqMove("Mud removal (secondary)", 320,  -1.0,      "bell"),
-        EqMove("Air shelf",              12000, +air_gain, "highshelf", adaptive=True),
     ]
+
+    # Omitted entirely at 0.0 rather than emitted as `g=+0.0`.  A shelf with no
+    # gain is a filter ffmpeg still runs, and it would appear in the chain and
+    # in the report as an air move that was applied.
+    if abs(air_gain) >= 0.05:
+        # Air shelf starts at 12kHz to avoid vocal presence range (4-10kHz)
+        filters.append(f"highshelf=f=12000:g={air_gain:+.1f}")
+        moves.append(
+            EqMove("Air shelf", 12000, air_gain, "highshelf", adaptive=True)
+        )
 
     return filters, moves
 
@@ -426,6 +447,7 @@ def build_eq_filter_with_report(
     high_to_mid_db: float = -22.0,
     ai_detections: dict[str, bool] | None = None,
     apply_ai_corrections: bool = True,
+    air_boost_ceiling_db: float | None = None,
 ) -> tuple[str, list[dict]]:
     """
     Returns (ffmpeg_filter_str, list_of_eq_move_dicts).
@@ -456,7 +478,10 @@ def build_eq_filter_with_report(
             filter_parts.append(t1_filter)
         all_moves.extend(t1_moves)
     else:
-        base_filters, base_moves = _build_base_eq(low_to_mid_db, high_to_mid_db)
+        base_filters, base_moves = _build_base_eq(
+            low_to_mid_db, high_to_mid_db,
+            air_boost_ceiling_db=air_boost_ceiling_db,
+        )
         filter_parts.extend(base_filters)
         all_moves.extend(base_moves)
         overlay = _STYLE_OVERLAYS.get(style, _STYLE_OVERLAYS["balanced"])

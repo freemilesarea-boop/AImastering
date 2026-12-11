@@ -518,6 +518,7 @@ def _build_filter_chain(
     dynamic_eq_intensity: float = 1.0,
     safe_mode_overrides: dict[str, Any] | None = None,
     protection_log: list[dict] | None = None,
+    air_boost_ceiling_db: float | None = None,
 ) -> tuple[str, list[str], list[dict], dict, str]:
     """
     Combine Stage-3 EQ → Stage-3.5 Dynamic EQ → Stage-4 dynamics → Stage-4.5
@@ -543,6 +544,7 @@ def _build_filter_chain(
         high_to_mid_db=high_to_mid_db,
         ai_detections=ai_detections,
         apply_ai_corrections=apply_ai_corrections,
+        air_boost_ceiling_db=air_boost_ceiling_db,
     )
 
     if apply_ai_corrections:
@@ -679,6 +681,9 @@ def run_pipeline(
     # them once the style's EQ is in the same chain -- see band_match_solver.
     band_match_moves: dict[str, float] | None = None,
     band_match_presence_limit: float | None = None,
+    # The genre's ceiling on the base EQ's 12 kHz air shelf.  None leaves that
+    # shelf exactly as it shipped; see eq._build_base_eq for the measurement.
+    air_boost_ceiling_db: float | None = None,
     job_id: str = "job",
     progress: ProgressCallback = _noop_progress,
 ) -> dict[str, Any]:
@@ -861,6 +866,7 @@ def run_pipeline(
         dynamic_eq_intensity=dynamic_eq_intensity,
         safe_mode_overrides=overrides,
         protection_log=vocal_protection.appliedClamps,
+        air_boost_ceiling_db=air_boost_ceiling_db,
     )
 
     # v3.3 — Soft clipper is now applied AFTER the loudness-match gain push

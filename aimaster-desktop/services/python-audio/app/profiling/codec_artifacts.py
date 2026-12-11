@@ -241,6 +241,24 @@ def detect_codec_damage(samples: "np.ndarray", sample_rate: int) -> CodecVerdict
     return classify(measure_codec_features(samples, sample_rate))
 
 
+def detect_codec_damage_in_file(file_path: str) -> CodecVerdict:
+    """`detect_codec_damage` for a path rather than samples.
+
+    Added because two callers were each reading the file themselves and one of
+    them got the call wrong -- it passed the path straight into
+    `detect_codec_damage`, which takes samples, so the guard that depended on
+    it logged a TypeError and then behaved as if the codec were unknown.  A
+    guard that fails open and says nothing is the hardest kind to notice.
+
+    Raises whatever soundfile raises; the caller decides whether a failed
+    measurement is worth a master.
+    """
+    import soundfile as sf
+
+    data, sample_rate = sf.read(file_path, dtype="float64", always_2d=True)
+    return detect_codec_damage(data, sample_rate)
+
+
 def describe(verdict: CodecVerdict) -> str:
     mark = {True: "손상", False: "깨끗", None: "불명"}[verdict.damaged]
     return f"[{mark}] {verdict.label}\n  {verdict.reason}"
