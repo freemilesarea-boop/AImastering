@@ -128,7 +128,9 @@ def test_gain_staging_report_handles_missing_metrics():
 def test_build_filter_chain_excludes_softclip_from_pre_filter():
     """Soft clipper must NOT be embedded in pre_filter (pipeline inserts it later)."""
     from app.mastering.pipeline import _build_filter_chain
-    pre, applied, _moves, _dyn = _build_filter_chain(
+    # The 5th value is the style's own static EQ on its own, which the band
+    # solver has to see to stop being cancelled by it.
+    pre, applied, _moves, _dyn, _style_eq = _build_filter_chain(
         style="kpop_loud",
         ai_detections={}, apply_ai_corrections=False,
         input_peak_db=-3.0,

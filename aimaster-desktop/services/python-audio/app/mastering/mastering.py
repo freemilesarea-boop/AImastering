@@ -144,6 +144,14 @@ def master_file(
         if decision["filter"]:
             pipeline_kwargs["reference_eq_correction"] = decision["filter"]
             pipeline_kwargs["reference_eq_applied"] = decision["applied"]
+            # The raw asks travel too: the pipeline renders the chain over this
+            # input, measures what each band actually did, and corrects the
+            # filter gains -- because the style's own EQ lands on these same
+            # bands, and because one filter delivers only part of its own
+            # number.  The prebuilt filter above is the fallback for when that
+            # measurement cannot be taken.
+            pipeline_kwargs["band_match_moves"] = decision["corrections"]
+            pipeline_kwargs["band_match_presence_limit"] = decision.get("presenceLimit")
             log("INFO", f"[band-match] preset={decision['preset']} "
                         f"moves={decision['corrections']}")
         else:

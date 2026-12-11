@@ -153,6 +153,12 @@ def band_match_chain(
     return {
         "filter": filter_str,
         "applied": applied,
+        # Carried so the solver that rebuilds this chain works to the SAME
+        # measured presence limit, and holds it on the band rather than on the
+        # filter.  A rebuild that fell back to PRESENCE_MAX_BOOST_DB would
+        # overrule the measurement exactly as passing None to the chain
+        # builder did; see app/mastering/band_match_solver.py.
+        "presenceLimit": pres_limit,
         "corrections": corrections,
         "bands": bands,
         "preset": name,

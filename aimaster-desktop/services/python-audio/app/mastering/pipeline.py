@@ -72,6 +72,11 @@ from app.utils.vocal_protection import (
     classify_vocal_loss,
 )
 from app.mastering.eq import build_eq_filter, build_eq_filter_with_report
+from app.mastering.multiband import build_multiband_eq_chain
+from app.mastering.band_match_solver import (
+    describe as describe_band_solve,
+    solve_band_eq,
+)
 from app.mastering.dynamics import build_dynamics_filter, describe_dynamics, get_comp_params, estimate_comp_gr
 from app.mastering.dynamic_eq import build_dynamic_eq_chain
 from app.mastering.effects import (
@@ -513,7 +518,7 @@ def _build_filter_chain(
     dynamic_eq_intensity: float = 1.0,
     safe_mode_overrides: dict[str, Any] | None = None,
     protection_log: list[dict] | None = None,
-) -> tuple[str, list[str], list[dict], dict]:
+) -> tuple[str, list[str], list[dict], dict, str]:
     """
     Combine Stage-3 EQ → Stage-3.5 Dynamic EQ → Stage-4 dynamics → Stage-4.5
     effects (deesser / saturation / stereo widening / output gain) into a
@@ -521,7 +526,13 @@ def _build_filter_chain(
     the caller.
 
     Returns:
-        (filter_string, applied_correction_strings, eq_move_dicts, dyn_eq_report)
+        (filter_string, applied_correction_strings, eq_move_dicts, dyn_eq_report,
+         static_eq_chain)
+
+    `static_eq_chain` is the style's own EQ nodes on their own, so a caller can
+    measure what they do to each band.  It is already inside `filter_string`;
+    it is handed back separately because the band matcher has to know what the
+    style will do to the bands it just corrected.
     """
     applied: list[str] = []
 
@@ -611,7 +622,7 @@ def _build_filter_chain(
 
     parts = [p for p in (eq_chain, dyn_eq_chain, dyn_chain, deesser_str,
                          saturation_str, width_str, gain_str) if p]
-    return ",".join(parts), applied, eq_moves, dyn_eq_report
+    return ",".join(parts), applied, eq_moves, dyn_eq_report, eq_chain
 
 
 # ── Main pipeline ─────────────────────────────────────────────────────────────
@@ -663,6 +674,11 @@ def run_pipeline(
     # before the style preset's own moves.
     reference_eq_correction: str = "",
     reference_eq_applied:    list | None = None,
+    # The band matcher's raw per-band asks, already clamped to its own band
+    # ceiling.  This module solves for the filter gains that actually deliver
+    # them once the style's EQ is in the same chain -- see band_match_solver.
+    band_match_moves: dict[str, float] | None = None,
+    band_match_presence_limit: float | None = None,
     job_id: str = "job",
     progress: ProgressCallback = _noop_progress,
 ) -> dict[str, Any]:
@@ -835,7 +851,8 @@ def run_pipeline(
                 f"low_to_mid={low_to_mid_db:.1f}, high_to_mid={high_to_mid_db:.1f})")
 
     ai = ai_detections or {}
-    pre_filter, applied_corrections, eq_moves, dyn_eq_report = _build_filter_chain(
+    (pre_filter, applied_corrections, eq_moves, dyn_eq_report,
+     style_eq_chain) = _build_filter_chain(
         style, ai, apply_ai_corrections, input_peak_db,
         low_to_mid_db, high_to_mid_db,
         saturation_amount=saturation_amount,
@@ -860,6 +877,28 @@ def run_pipeline(
     # the input toward the reference BEFORE the style preset's adaptive EQ
     # adds its own moves on top.  This is the single insertion point for
     # iterative reference matching.
+    band_solve_report: dict | None = None
+    if band_match_moves:
+        # Asking for a band move and applying one filter is not the same as
+        # getting the move: the style preset's own EQ lands on the same bands
+        # right after, and a single filter delivers only part of its own number
+        # anyway (48-90% of it, by band, measured).  So the chain is rendered
+        # over THIS input, the bands are measured, and the filter gains are
+        # corrected by what is still missing.  See band_match_solver.py for the
+        # measurements behind the round count and the ceilings -- and for why
+        # the previous version of this, which modelled the style EQ against
+        # white noise, pushed some bands further from the ask.
+        solve = solve_band_eq(
+            input_path, band_match_moves,
+            style_eq_chain=style_eq_chain,
+            presence_boost_limit=band_match_presence_limit,
+        )
+        band_solve_report = solve.report()
+        log("INFO", describe_band_solve(solve))
+        if solve.chain:
+            reference_eq_correction = solve.chain
+            reference_eq_applied = solve.applied
+
     if reference_eq_correction:
         pre_filter = (f"{reference_eq_correction},{pre_filter}"
                        if pre_filter else reference_eq_correction)
@@ -882,6 +921,7 @@ def run_pipeline(
         dynamicEq=dyn_eq_report,
         referenceEqCorrection=reference_eq_correction,
         referenceEqApplied=list(reference_eq_applied or []),
+        bandMatchSolve=band_solve_report,
         limiterStrength=limiter_strength,
     )
     recorder.stage("stage3_filter_chain_built",
