@@ -105,14 +105,23 @@ def test_build_multiband_eq_chain_skips_small_deltas():
     assert applied == []
 
 
-def test_build_multiband_eq_chain_emits_equalizer_per_band():
+def test_build_multiband_eq_chain_emits_one_filter_per_band():
     from app.mastering.multiband import build_multiband_eq_chain
     chain, applied = build_multiband_eq_chain(
         {"sub": +1.0, "low": +1.5, "mid": -2.0, "pres": -1.0, "air": +0.8}
     )
-    # one equalizer filter per band, joined by commas
-    from app.mastering.multiband import BAND_KEYS
-    assert chain.count("equalizer=") == len(BAND_KEYS)
+    # One filter node per band, joined by commas.  This counted `equalizer=`
+    # when every band was a peak; `air` is a high shelf now, because the peak
+    # delivered 48% of an air ask against the shelf's 79% -- see
+    # multiband.BAND_FILTER_SHAPE for the measurement.  The count that matters
+    # is still one node per band, so it is counted that way rather than by the
+    # name of one filter.
+    from app.mastering.multiband import BAND_FILTER_SHAPE, BAND_KEYS
+    assert len(chain.split(",")) == len(BAND_KEYS)
+    assert chain.count("equalizer=") == len(BAND_KEYS) - len(BAND_FILTER_SHAPE)
+    assert chain.count("highshelf=") + chain.count("lowshelf=") == (
+        len(BAND_FILTER_SHAPE)
+    )
     assert len(applied) == len(BAND_KEYS)
     assert {a["band"] for a in applied} == {"sub", "low", "mid", "pres", "air"}
 

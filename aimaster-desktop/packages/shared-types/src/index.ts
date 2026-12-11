@@ -1,11 +1,36 @@
 // ── Audio ─────────────────────────────────────────────────────────────────────
 
 /**
- * Mastering 모드.
- * v3 추가: natural / loud / kpop_loud
- * v2 호환: balanced / warm / bright / punch
+ * 장르. 사용자가 고르는 것은 "어떤 성격으로 마스터링할까"가 아니라
+ * "이 곡이 무엇인가"다.
+ *
+ * 이유는 취향이 아니라 측정에 있다. 이전에는 어떤 모드를 골라도 밴드 타깃이
+ * 항상 빌보드 차트 중위값이었다 (`default_band_match.DEFAULT_PRESET`).
+ * 팝에는 맞지만, AI 로파이 49곡을 측정해보니 그 타깃은 로파이에게
+ * 프레즌스 +8 dB, 에어 +14 dB 를 요구한다 — 기본 경로가 장르를 지우고 있었다.
+ *
+ * 각 장르가 무엇에 근거하는지는 엔진의 `app/mastering/genres.py` 에 장르별로
+ * 적혀 있다. 측정된 것은 POP(상업 마스터 95곡)과 LOFI(AI 로파이 49곡)뿐이고,
+ * KPOP/JPOP 은 차트 타깃을 빌려 쓰며, JAZZ/AMBIENT 는 코퍼스가 없어서
+ * 밴드 밸런스를 아예 건드리지 않는다.
  */
-export type MasteringStyle =
+export type MasteringGenre =
+  | 'pop'
+  | 'kpop'
+  | 'jpop'
+  | 'jazz'
+  | 'lofi'
+  | 'ambient';
+
+/**
+ * 은퇴한 모드 이름들. UI 에서는 사라졌지만 저장된 프로젝트와 설정이 아직
+ * 들고 있어서 타입으로 받아준다 — `resolveGenre` 가 장르로 변환한다.
+ *
+ * 그냥 지우면 조용히 깨진다: 엔진의 스타일 테이블 여덟 개가 모르는 이름에
+ * 대해 전부 말없이 'balanced' 로 떨어지기 때문에, 변환되지 않은 이름은
+ * 오류가 아니라 "전부 같은 소리"로 나타난다.
+ */
+export type LegacyMasteringStyle =
   | 'natural'
   | 'balanced'
   | 'bright'
@@ -14,12 +39,48 @@ export type MasteringStyle =
   | 'warm'
   | 'punch';
 
+/** 엔진이 받아들이는 값: 장르, 또는 변환 대상인 은퇴한 이름. */
+export type MasteringStyle = MasteringGenre | LegacyMasteringStyle;
+
+/** 은퇴한 이름 → 장르. 엔진의 genres.py `legacy_styles` 와 같아야 한다. */
+export const LEGACY_STYLE_TO_GENRE: Record<LegacyMasteringStyle, MasteringGenre> = {
+  balanced:  'pop',
+  natural:   'pop',
+  kpop_loud: 'kpop',
+  loud:      'kpop',
+  punch:     'kpop',
+  bright:    'jpop',
+  warm:      'lofi',
+};
+
+export const MASTERING_GENRES: MasteringGenre[] =
+  ['pop', 'kpop', 'jpop', 'jazz', 'lofi', 'ambient'];
+
+export const DEFAULT_MASTERING_GENRE: MasteringGenre = 'pop';
+
+/** 어떤 이름이든 장르로. 모르는 값은 기본 장르로 떨어진다. */
+export function resolveGenre(name: string | null | undefined): MasteringGenre {
+  if (!name) return DEFAULT_MASTERING_GENRE;
+  const key = name.trim().toLowerCase();
+  if ((MASTERING_GENRES as string[]).includes(key)) return key as MasteringGenre;
+  const mapped = LEGACY_STYLE_TO_GENRE[key as LegacyMasteringStyle];
+  return mapped ?? DEFAULT_MASTERING_GENRE;
+}
+
+/** 저장된 값이 은퇴한 이름인가 (변환이 일어났는지 알려주기 위해). */
+export function isLegacyStyle(name: string | null | undefined): boolean {
+  if (!name) return false;
+  const key = name.trim().toLowerCase();
+  return !(MASTERING_GENRES as string[]).includes(key)
+    && key in LEGACY_STYLE_TO_GENRE;
+}
+
 /** Brickwall limiter 입력 게인 강도. */
 export type LimiterStrength = 'low' | 'medium' | 'high';
 
 /** UI 모드 카드 데이터. */
 export interface MasteringModePreset {
-  id: MasteringStyle;
+  id: MasteringGenre;
   name: string;
   hint: string;
   detail: string;
@@ -31,39 +92,34 @@ export interface MasteringModePreset {
 
 export const MASTERING_MODES: MasteringModePreset[] = [
   {
-    id: 'natural', name: 'Natural', hint: '원본 보존',
-    detail: '약한 EQ + 약한 컴프. AI 원음을 거의 그대로 유지.',
+    id: 'pop', name: 'Pop', hint: '차트 밸런스',
+    detail: '상업 마스터 95곡의 밴드 중위값을 타깃으로 맞춥니다. 보컬 코덱 아티팩트를 감시합니다.',
+    targetLufs: -14, targetTp: -1.0, limiterStrength: 'medium',
+  },
+  {
+    id: 'kpop', name: 'K-Pop', hint: '체감 볼륨',
+    detail: '차트 밸런스 + 강한 리미터. 타깃 -9 LUFS, true-peak 실링 면제.',
+    targetLufs: -9, targetTp: -1.0, limiterStrength: 'high',
+  },
+  {
+    id: 'jpop', name: 'J-Pop', hint: '선명한',
+    detail: '고역 선명도 + 차트 밸런스. -11 LUFS 는 측정값이 아니라 팝과 케이팝 사이의 선택입니다.',
+    targetLufs: -11, targetTp: -1.0, limiterStrength: 'medium',
+  },
+  {
+    id: 'jazz', name: 'Jazz', hint: '심벌 보호',
+    detail: '하이햇·심벌 대역(9–20 kHz)을 올리지 않습니다. 밴드 밸런스는 건드리지 않습니다 — 재즈 레퍼런스 코퍼스가 없습니다.',
     targetLufs: -14, targetTp: -1.0, limiterStrength: 'low',
   },
   {
-    id: 'balanced', name: 'Balanced', hint: '범용',
-    detail: '적당한 EQ/comp/saturation. 일반 발매용 기본값.',
-    targetLufs: -12, targetTp: -1.0, limiterStrength: 'medium',
+    id: 'lofi', name: 'Lo-Fi', hint: '어두운 톤 유지',
+    detail: 'AI 로파이 49곡의 측정된 밸런스를 타깃으로 씁니다. 고역과 저역을 올리지 않아 노이즈를 키우지 않습니다.',
+    targetLufs: -14, targetTp: -1.0, limiterStrength: 'low',
   },
   {
-    id: 'bright', name: 'Bright', hint: '선명한',
-    detail: '고역 선명도. 과압축 없음 / air band 보존.',
-    targetLufs: -12, targetTp: -1.0, limiterStrength: 'medium',
-  },
-  {
-    id: 'loud', name: 'Loud', hint: '음압 강화',
-    detail: 'soft clipping + limiter 적극. 다이나믹 손상 가능.',
-    targetLufs: -10, targetTp: -1.0, limiterStrength: 'high',
-  },
-  {
-    id: 'kpop_loud', name: 'KPOP Loud', hint: '체감 볼륨',
-    detail: 'low-end 정리 + mid/high clarity + 강한 limiter.',
-    targetLufs: -9, targetTp: -0.8, limiterStrength: 'high',
-  },
-  {
-    id: 'warm', name: 'Warm', hint: '따뜻한',
-    detail: '고역 자극 완화 (legacy).',
-    targetLufs: -14, targetTp: -1.0, limiterStrength: 'low', legacy: true,
-  },
-  {
-    id: 'punch', name: 'Punch', hint: '강한 저음',
-    detail: '저역 밀도 + 타격감 (legacy).',
-    targetLufs: -11, targetTp: -1.0, limiterStrength: 'high', legacy: true,
+    id: 'ambient', name: 'Ambient', hint: '최소 개입',
+    detail: '고역·저역을 올리지 않고 밴드 밸런스를 건드리지 않습니다. -16 LUFS 는 측정값이 아닙니다.',
+    targetLufs: -16, targetTp: -1.0, limiterStrength: 'low',
   },
 ];
 

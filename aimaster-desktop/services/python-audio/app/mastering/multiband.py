@@ -90,6 +90,38 @@ BAND_DEFINITIONS: dict[str, tuple[float, float, float, float]] = {
     "air":   (9000.0, 20000.0,  13400.0,  1.2),
 }
 
+# Which ffmpeg filter shape moves each band.  A band not listed here gets one
+# `equalizer` peak at its centre frequency, which is what every band used to
+# get.
+#
+# `air` is listed because the peak could not move it.  Asked for -2.50 dB of
+# air on a real master (24-bit, 48 kHz, band RMS measured before and after with
+# the overall level offset removed), the three candidates delivered:
+#
+#     equalizer=f=13400:t=q:w=1.20   ->  -1.20 dB air  (48% of the ask)
+#     highshelf=f=10500              ->  -1.81 dB air  (72%)
+#     highshelf=f=9000               ->  -1.98 dB air  (79%), pres -0.26
+#
+# The peak sits at 13400 Hz with a -3 dB bandwidth of 13400/1.2 = 11 kHz, which
+# looks like it spans 9-20 kHz, but a peak only reaches its full gain AT f0 and
+# music puts most of its 9-20 kHz energy near the bottom of that span, where
+# the peak barely acts.  A shelf hinged at the band's lower edge acts on all of
+# it.  The closed loop in band_match_solver.py then clears the remaining 21%;
+# with the peak it could not -- pushing the peak to -6.92 dB still left the
+# band at -1.82 dB and climbing ~0.05 dB per extra dB of gain.
+#
+# `sub` is deliberately NOT listed: the same measurement on sub came out the
+# other way round, peak -1.82 dB (73%) against lowshelf=f=45 -1.42 dB (57%),
+# and the shelf also spilled +0.26 dB into mid and pres.  Below 45 Hz a shelf
+# has to hinge inside the audible band, so it leans on the bands above it; the
+# peak stays.
+#
+# A key here that is not a band is a typo that would otherwise do nothing, so
+# tests/test_band_filter_shape.py refuses it.
+BAND_FILTER_SHAPE: dict[str, str] = {
+    "air": "highshelf",
+}
+
 # The band whose BOOSTS are capped, because boosting it promotes harshness and
 # sibilance while cutting it only thins the sound.  It was keyed on the literal
 # "vocal"; the band is now `pres` and the guard follows it rather than silently
@@ -322,6 +354,64 @@ def _band_rms_db(mono, sr: int, lo_hz: float, hi_hz: float) -> float:
     return round(20.0 * math.log10(max(rms, 1e-12)), 2)
 
 
+def measure_noise_gap_db(
+    file_path: str,
+    max_seconds: float = 60.0,
+    window_ms: float = 50.0,
+    quantile: float = 0.10,
+) -> dict[str, float]:
+    """{band → how far that band sits ABOVE its own quietest tenth}, in dB.
+
+    A noise floor is what is left when the music stops, and finding it by
+    detecting silence fails on material that never stops.  Taking a quantile of
+    short-window band RMS needs no silence detection: the quiet windows ARE the
+    gaps, and in a track with no gaps the quantile is simply its quietest
+    passage, which is the honest answer to "how low does this band get".
+
+    The RETURNED VALUE IS A GAP, not a level, so it survives a level change --
+    which matters because it is compared against percentiles measured on
+    commercial masters that are 6 dB louder than anything this engine outputs
+    by default.
+
+    What the number does NOT mean: a small gap in `mid` is not noise.  Measured
+    across three corpora, `mid` sits 6-12 dB above its quietest tenth in all of
+    them, because dense material never goes quiet enough there.  The thresholds
+    in genre_guards.py are per band for exactly this reason.
+    """
+    if not HAS_SF:
+        return {}
+    try:
+        data, sr = sf.read(file_path, always_2d=True, dtype="float32")
+    except Exception as exc:
+        log("WARN", f"[multiband] read failed: {exc}")
+        return {}
+    if data.size == 0:
+        return {}
+    mono = np.mean(data[: int(max_seconds * sr)], axis=1).astype(np.float32)
+    win = max(1, int(sr * window_ms / 1000.0))
+    n_win = len(mono) // win
+    if n_win < 10:
+        # Fewer than ten windows is not a distribution; refusing to answer is
+        # better than a quantile over three numbers, which the guard would
+        # then act on.
+        return {}
+    n = len(mono)
+    spec = np.fft.rfft(mono)
+    freqs = np.fft.rfftfreq(n, 1.0 / sr)
+    out: dict[str, float] = {}
+    for key, (lo, hi, _c, _q) in BAND_DEFINITIONS.items():
+        mask = (freqs >= lo) & (freqs <= min(hi, sr / 2.0 - 1.0))
+        spec_band = np.zeros_like(spec)
+        spec_band[mask] = spec[mask]
+        filtered = np.fft.irfft(spec_band, n=n)[: n_win * win]
+        frames = filtered.reshape(n_win, win)
+        rms = np.sqrt(np.mean(frames ** 2, axis=1))
+        floor = max(float(np.quantile(rms, quantile)), 1e-12)
+        overall = max(float(np.sqrt(np.mean(filtered ** 2))), 1e-12)
+        out[key] = round(20.0 * math.log10(overall / floor), 2)
+    return out
+
+
 def measure_band_profile(file_path: str, max_seconds: float = 60.0) -> dict[str, float]:
     """Return {band_key → RMS_dBFS} for every band in BAND_DEFINITIONS."""
     if not HAS_SF:
@@ -411,15 +501,25 @@ def build_multiband_eq_chain(
                 })
             clamped = pres_limit
 
-        # Width (Q) — use 'q' type with q value
-        parts.append(
-            f"equalizer=f={centre:.0f}:t=q:w={q:.2f}:g={clamped:+.2f}"
-        )
+        # Filter shape.  Peak at the band centre unless BAND_FILTER_SHAPE says
+        # otherwise -- see that table for the measurement behind each entry.
+        shape = BAND_FILTER_SHAPE.get(key, "peak")
+        if shape == "highshelf":
+            # Hinged at the band's LOWER edge, so the shelf's flat region is
+            # the band and its transition falls below it.
+            node = f"highshelf=f={lo:.0f}:g={clamped:+.2f}"
+        elif shape == "lowshelf":
+            node = f"lowshelf=f={hi:.0f}:g={clamped:+.2f}"
+        else:
+            # Width (Q) — use 'q' type with q value
+            node = f"equalizer=f={centre:.0f}:t=q:w={q:.2f}:g={clamped:+.2f}"
+        parts.append(node)
         applied.append({
             "band":      key,
             "rangeHz":   [lo, hi],
             "centreHz":  centre,
             "q":         q,
+            "shape":     shape,
             "requestedDb": round(float(gain_db), 2),
             "appliedDb":   round(float(clamped), 2),
         })

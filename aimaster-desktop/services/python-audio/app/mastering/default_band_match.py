@@ -39,10 +39,17 @@ from app.mastering.multiband import (
     build_multiband_eq_chain,
     measure_band_profile,
     measure_harshness_index,
+    measure_noise_gap_db,
     presence_boost_limit_db,
 )
+from app.mastering.genre_guards import (
+    apply_genre_guards,
+    describe as describe_guards,
+)
+from app.mastering.genres import Genre
 from app.mastering.reference_matching import ReferenceProfile, derive_eq_correction
 from app.mastering.reference_presets import REFERENCE_PRESETS
+from app.profiling.codec_artifacts import detect_codec_damage_in_file
 from app.utils.logger import log
 
 # The default path's own tonal guard moves at most ±2.5 dB; this matches it.
@@ -69,6 +76,7 @@ def band_match_chain(
     *,
     preset_name: str | None = None,
     max_band_db: float = MAX_BAND_DB,
+    genre: Genre | None = None,
 ) -> dict[str, Any]:
     """
     Decide the default path's band EQ for this input.
@@ -79,21 +87,38 @@ def band_match_chain(
       corrections {band: dB} before the chain's own clamps
       bands       the input's measured bands
       preset      which preset was compared against
+      guards      what the genre refused, and why
       reason      why it is empty, when it is
+
+    `genre` supplies the target and then vetoes parts of the result.  Given
+    one, its `band_target` is used instead of a named preset -- and a genre
+    whose target is None does NOTHING here, which is the point: jazz and
+    ambient have no corpus, and handing them the chart's target is how lofi
+    ended up being asked for +8 dB of presence.
 
     Never raises: a measurement that cannot be taken returns an empty chain, so
     a missing numpy or an unreadable file costs the shaping and not the master.
     """
     empty: dict[str, Any] = {"filter": "", "applied": [], "corrections": {},
-                             "bands": {}, "preset": None, "reason": ""}
+                             "bands": {}, "preset": None, "guards": None,
+                             "reason": ""}
 
-    resolved = resolve_preset(preset_name)
-    if resolved is None:
-        return {**empty, "reason": "no such preset, and no default"}
-    name, preset = resolved
-    target_bands = preset.get("targetBands") or {}
-    if not target_bands:
-        return {**empty, "preset": name, "reason": "preset names no targetBands"}
+    if genre is not None:
+        name = genre.key
+        target_bands = dict(genre.band_target or {})
+        if not target_bands:
+            return {**empty, "preset": name,
+                    "reason": (f"{genre.key} has no measured band target: "
+                               f"{genre.band_target_basis}")}
+    else:
+        resolved = resolve_preset(preset_name)
+        if resolved is None:
+            return {**empty, "reason": "no such preset, and no default"}
+        name, preset = resolved
+        target_bands = preset.get("targetBands") or {}
+        if not target_bands:
+            return {**empty, "preset": name,
+                    "reason": "preset names no targetBands"}
 
     try:
         bands = measure_band_profile(input_path)
@@ -116,7 +141,7 @@ def band_match_chain(
         harshnessIndex=harshness,
     )
     target: dict[str, Any] = {"targetBands": target_bands}
-    if preset.get("targetHarshness") is not None:
+    if genre is None and preset.get("targetHarshness") is not None:
         target["targetHarshness"] = preset["targetHarshness"]
 
     # level_match is the whole point: both sides are absolute dBFS, and the
@@ -133,6 +158,32 @@ def band_match_chain(
     if not corrections:
         return {**empty, "preset": name, "bands": bands,
                 "reason": "no band is present on both sides"}
+
+    # The genre's veto, applied to the asks BEFORE the chain is built from
+    # them, so the filter that gets rendered is the one the genre allowed.
+    # Applying it afterwards would leave a chain and a report that disagree.
+    guard_report: dict | None = None
+    if genre is not None:
+        noise_gaps: dict[str, float] = {}
+        if genre.protect_noise_floor:
+            try:
+                noise_gaps = measure_noise_gap_db(input_path)
+            except Exception as exc:                          # noqa: BLE001
+                log("WARN", f"[band-match] noise gap measurement failed: {exc}")
+        codec_damaged: bool | None = None
+        if genre.codec_vocal_guard:
+            try:
+                codec_damaged = detect_codec_damage_in_file(input_path).damaged
+            except Exception as exc:                          # noqa: BLE001
+                log("WARN", f"[band-match] codec detection failed: {exc}")
+        guarded = apply_genre_guards(
+            corrections, genre,
+            noise_gaps=noise_gaps, codec_damaged=codec_damaged,
+        )
+        if guarded.changed:
+            log("INFO", describe_guards(guarded))
+        guard_report = guarded.report()
+        corrections = guarded.asks
 
     # The SAME presence limit `derive_eq_correction` used, handed to the chain
     # explicitly.  Passing None here instead would make the chain fall back to
@@ -153,7 +204,14 @@ def band_match_chain(
     return {
         "filter": filter_str,
         "applied": applied,
+        # Carried so the solver that rebuilds this chain works to the SAME
+        # measured presence limit, and holds it on the band rather than on the
+        # filter.  A rebuild that fell back to PRESENCE_MAX_BOOST_DB would
+        # overrule the measurement exactly as passing None to the chain
+        # builder did; see app/mastering/band_match_solver.py.
+        "presenceLimit": pres_limit,
         "corrections": corrections,
+        "guards": guard_report,
         "bands": bands,
         "preset": name,
         "protection": protection,

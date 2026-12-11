@@ -224,10 +224,8 @@ def analyze_file(file_path: str) -> dict[str, Any]:
     # costs this block and not the analysis.
     codec_artifacts: dict[str, Any] | None = None
     try:
-        from app.profiling.codec_artifacts import detect_codec_damage
-        import soundfile as _sf
-        _data, _sr = _sf.read(file_path, dtype="float64", always_2d=True)
-        codec_artifacts = detect_codec_damage(_data, _sr).as_dict()
+        from app.profiling.codec_artifacts import detect_codec_damage_in_file
+        codec_artifacts = detect_codec_damage_in_file(file_path).as_dict()
     except Exception as exc:                                   # noqa: BLE001
         log("WARN", f"codec artifact detection skipped: {type(exc).__name__}: {exc}")
     waveform_dict = waveform_stats_to_dict(waveform) if waveform is not None else None
