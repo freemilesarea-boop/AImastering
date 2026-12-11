@@ -77,6 +77,14 @@ from app.mastering.band_match_solver import (
     describe as describe_band_solve,
     solve_band_eq,
 )
+from app.mastering.band_verify import (
+    describe as describe_band_verify,
+    verify_band_delivery,
+)
+from app.mastering.dynamics_guard import (
+    compressor_ratio_ceiling,
+    describe as describe_dynamics_guard,
+)
 from app.mastering.dynamics import build_dynamics_filter, describe_dynamics, get_comp_params, estimate_comp_gr
 from app.mastering.dynamic_eq import build_dynamic_eq_chain
 from app.mastering.effects import (
@@ -519,6 +527,7 @@ def _build_filter_chain(
     safe_mode_overrides: dict[str, Any] | None = None,
     protection_log: list[dict] | None = None,
     air_boost_ceiling_db: float | None = None,
+    comp_ratio_ceiling: float | None = None,
 ) -> tuple[str, list[str], list[dict], dict, str]:
     """
     Combine Stage-3 EQ → Stage-3.5 Dynamic EQ → Stage-4 dynamics → Stage-4.5
@@ -596,6 +605,7 @@ def _build_filter_chain(
     # Stage 4 — Bus compression (vocal-protected)
     dyn_chain = build_dynamics_filter(
         style, input_peak_db, protection_log=protection_log,
+        ratio_ceiling=comp_ratio_ceiling,
     )
     applied.append(describe_dynamics(style))
 
@@ -681,6 +691,9 @@ def run_pipeline(
     # them once the style's EQ is in the same chain -- see band_match_solver.
     band_match_moves: dict[str, float] | None = None,
     band_match_presence_limit: float | None = None,
+    # The genre, for the guards that need to know what the track IS rather
+    # than which DSP character it borrows.  "" = no genre was resolved.
+    genre_key: str = "",
     # The genre's ceiling on the base EQ's 12 kHz air shelf.  None leaves that
     # shelf exactly as it shipped; see eq._build_base_eq for the measurement.
     air_boost_ceiling_db: float | None = None,
@@ -855,6 +868,41 @@ def run_pipeline(
     log("INFO", f"[pipeline] stage3+4 — filter chain (style={style}, "
                 f"low_to_mid={low_to_mid_db:.1f}, high_to_mid={high_to_mid_db:.1f})")
 
+    # ── "Before" loudness, measured before the chain is built ───────────
+    # 1) The Node analyze step may hand it over (fastest).
+    # 2) Otherwise one raw loudnorm pass1 over the input.
+    # Same pure expression as the one pass1 uses further down; computed here
+    # only to take the raw measurement, and named apart so nobody has to keep
+    # two variables in step.
+    raw_tp_internal = max(-9.0, min(0.0, target_tp - 0.5))
+    pass1_raw: dict[str, float] | None = None
+    pre_lufs, pre_tp, pre_lra = -99.0, 0.0, 0.0
+    if pre_loudness is not None:
+        pre_lufs = float(pre_loudness.get("integratedLufs", pre_loudness.get("input_i", -99.0)))
+        pre_tp   = float(pre_loudness.get("truePeakDbtp",  pre_loudness.get("input_tp",   0.0)))
+        pre_lra  = float(pre_loudness.get("lra",            pre_loudness.get("input_lra",  0.0)))
+        log("INFO", "[pipeline] using pre-measured loudness from analyze step "
+                    "(saved one pass1 round-trip)")
+    else:
+        try:
+            pass1_raw = loudnorm_pass1(input_path, target_lufs, raw_tp_internal, lra)
+            pre_lufs = float(pass1_raw.get("input_i", -99.0))
+            pre_tp   = float(pass1_raw.get("input_tp", 0.0))
+            pre_lra  = float(pass1_raw.get("input_lra", 0.0))
+        except FFmpegError as exc:
+            log("WARN", f"[pipeline] raw pass1 failed ({exc}); the dynamics "
+                        "guard has no input LRA to work from")
+    log("INFO", f"[pipeline] pre-master (raw): LUFS={pre_lufs:.1f}, "
+                f"TP={pre_tp:.1f}, LRA={pre_lra:.1f}")
+
+    # How hard the glue compressor may squeeze THIS input.
+    _dyn_decision = compressor_ratio_ceiling(
+        pre_lra if pre_lra > 0.0 else None, genre_key,
+    )
+    if _dyn_decision.applies:
+        log("INFO", f"[dynamics-guard] holding the compressor ratio to "
+                    f"{_dyn_decision.ratio_ceiling:.2f} — {_dyn_decision.reason}")
+
     ai = ai_detections or {}
     (pre_filter, applied_corrections, eq_moves, dyn_eq_report,
      style_eq_chain) = _build_filter_chain(
@@ -867,6 +915,7 @@ def run_pipeline(
         safe_mode_overrides=overrides,
         protection_log=vocal_protection.appliedClamps,
         air_boost_ceiling_db=air_boost_ceiling_db,
+        comp_ratio_ceiling=_dyn_decision.ratio_ceiling,
     )
 
     # v3.3 — Soft clipper is now applied AFTER the loudness-match gain push
@@ -960,26 +1009,25 @@ def run_pipeline(
         log("ERROR", f"loudnorm pass1 failed: {exc}\nstderr:\n{exc.stderr}")
         raise
 
-    # "Before" 라우드니스 통계.
-    # 1) Node analyze 단계가 측정해서 pre_loudness 로 넘겨주면 그대로 사용 (가장 빠름).
-    # 2) 없으면 원본에 대해 별도로 loudnorm pass1 을 한 번 더 돌린다 (느림).
-    pass1_raw: dict[str, float] | None = None
-    if pre_loudness is not None:
-        pre_lufs = float(pre_loudness.get("integratedLufs", pre_loudness.get("input_i", -99.0)))
-        pre_tp   = float(pre_loudness.get("truePeakDbtp",  pre_loudness.get("input_tp",   0.0)))
-        pre_lra  = float(pre_loudness.get("lra",            pre_loudness.get("input_lra",  0.0)))
-        log("INFO", "[pipeline] using pre-measured loudness from analyze step "
-                    f"(saved one pass1 round-trip)")
-    else:
-        try:
-            pass1_raw = loudnorm_pass1(input_path, target_lufs, loudnorm_tp_internal, lra)
-        except FFmpegError:
-            pass1_raw = pass1
-        pre_lufs = float(pass1_raw.get("input_i", -99.0))
-        pre_tp   = float(pass1_raw.get("input_tp", 0.0))
-        pre_lra  = float(pass1_raw.get("input_lra", 0.0))
-    log("INFO", f"[pipeline] pre-master (raw): LUFS={pre_lufs:.1f}, "
-                f"TP={pre_tp:.1f}, LRA={pre_lra:.1f}")
+    # "Before" 라우드니스 통계 — measured ABOVE the filter chain now.
+    #
+    # It used to be measured here, after the chain, with a comment saying that
+    # was safe because "the EQ/compressor chain is target-independent".  The
+    # chain is still target-independent; it is no longer INPUT-independent.
+    # `dynamics_guard` needs the input's own LRA to decide how hard the glue
+    # compressor may squeeze it, and measured, that compressor costs 1.0 LU on
+    # a 2.5 LU source against 0.5 on a 3.2 LU one.  So the measurement moved
+    # and the loudness POLICY stayed where it was.
+    #
+    # No extra ffmpeg pass: this is the same single raw pass1, earlier.
+    if pre_lufs <= -98.0 and pre_lra <= 0.0 and pass1_raw is None:
+        # The raw measurement failed up there; fall back to the measurement
+        # taken through the filter chain, which is what this did before.
+        pre_lufs = float(pass1.get("input_i", -99.0))
+        pre_tp   = float(pass1.get("input_tp", 0.0))
+        pre_lra  = float(pass1.get("input_lra", 0.0))
+        log("WARN", "[pipeline] raw pre-master measurement failed; using the "
+                    "filtered pass1 instead")
 
     # ── Commercial loudness policy ───────────────────────────────────────────
     # Resolve the loudness target from the measured input. Placed here because
@@ -1349,13 +1397,42 @@ def run_pipeline(
     post_tp   = post_stats["truePeakDbtp"]
     post_lra  = post_stats["lra"]
 
+    # ── Band delivery check on the FINISHED master ─────────────────────
+    #
+    # The solver makes the EQ LAYER deliver the ask and cannot see past it.
+    # Measured stage by stage on a real track, the compressor then added
+    # 1.26 dB to air and loudnorm another 0.67 -- so the master missed an air
+    # ask of +1.12 by 1.71 dB while low, mid and presence landed within 0.34.
+    # See band_verify.py for the whole decomposition.
+    band_verdict = None
+    band_correction_chain = ""
+    if band_match_moves and not skip_correction:
+        band_verdict = verify_band_delivery(
+            input_path, output_path, band_match_moves,
+        )
+        log("INFO", describe_band_verify(band_verdict))
+        if band_verdict.needs_correction:
+            # Solved ON THE MASTER, so the correction's own filter efficiency
+            # is measured rather than assumed -- the same loop, pointed at a
+            # different file, with no style EQ to compensate for this time.
+            corr_solve = solve_band_eq(
+                output_path, band_verdict.correction_ask(), style_eq_chain="",
+            )
+            band_correction_chain = corr_solve.chain
+            log("INFO", "[band-verify] correction " + describe_band_solve(corr_solve))
+
     # ── Correction pass (목표 LUFS / TP 미달 시 자동 보정) ──────────────
     correction_applied = False
     correction_gain_db = 0.0
+    recorder.set_filter_chain(
+        bandVerify=(band_verdict.report() if band_verdict else None),
+        bandCorrectionChain=band_correction_chain,
+    )
     if post_lufs > -90.0 and not skip_correction:
         lufs_delta = target_lufs - post_lufs   # 양수 = 더 키워야 함
         tp_over    = post_tp - target_tp        # 양수 = TP 초과
-        if abs(lufs_delta) > _LUFS_TOLERANCE or tp_over > _TP_GUARD_DB:
+        if (abs(lufs_delta) > _LUFS_TOLERANCE or tp_over > _TP_GUARD_DB
+                or band_correction_chain):
             # v3.2 R1: ±12 dB 까지 허용 — push 부족 / 과다 양방향 안전.
             # alimiter level_in=1.0 (보정 단계에서 추가 push 없음) 과 결합되어
             # 정확한 LUFS 도달을 보장.  Safe-mode 가 활성이면 clamp 더 좁힘.
@@ -1366,6 +1443,11 @@ def run_pipeline(
             progress(job_id, 84, f"보정 패스 적용 중 ({correction_gain_db:+.1f} dB)")
 
             corr_chain_parts = []
+            # The band correction goes FIRST, before the gain and the clipper,
+            # so the limiter at the end of this pass sees the corrected
+            # spectrum rather than correcting a signal it has already clipped.
+            if band_correction_chain:
+                corr_chain_parts.append(band_correction_chain)
             if abs(correction_gain_db) > 0.05:
                 corr_chain_parts.append(f"volume={correction_gain_db:.2f}dB")
             sc = soft_clipper_filter(target_tp)

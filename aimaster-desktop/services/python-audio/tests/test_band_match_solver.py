@@ -454,19 +454,26 @@ def test_the_default_master_path_actually_runs_the_loop(pink, monkeypatch):
     import app.mastering.mastering as mastering_mod
     import app.mastering.pipeline as pipeline_mod
 
-    seen: dict = {}
+    # EVERY call, not the last one: the solver is used twice on this path now.
+    # The band matcher solves over the SOURCE, and `band_verify` solves its
+    # correction over the FINISHED MASTER.  Keeping only the last call made
+    # this assert the master's path and fail.
+    calls: list[dict] = []
     real = pipeline_mod.solve_band_eq
 
     def spy(input_path, asked, **kwargs):
-        seen["input_path"] = input_path
-        seen["asked"] = dict(asked)
-        seen["style_eq_chain"] = kwargs.get("style_eq_chain")
-        seen["presence_boost_limit"] = kwargs.get("presence_boost_limit")
         solve = real(input_path, asked, **kwargs)
-        seen["solved_chain"] = solve.chain
+        calls.append({
+            "input_path": input_path,
+            "asked": dict(asked),
+            "style_eq_chain": kwargs.get("style_eq_chain"),
+            "presence_boost_limit": kwargs.get("presence_boost_limit"),
+            "solved_chain": solve.chain,
+        })
         return solve
 
     monkeypatch.setattr(pipeline_mod, "solve_band_eq", spy)
+    seen: dict = {}
 
     # Calling the solver is not the same as using its answer.  Deleting the two
     # lines that install `solve.chain` left all 31 other tests green -- the
@@ -490,17 +497,31 @@ def test_the_default_master_path_actually_runs_the_loop(pink, monkeypatch):
          "target_lufs": -12.0, "bit_depth": 24},
         "reachability", lambda *a: None,
     )
-    assert seen, "master did not reach the band solver"
-    assert seen["input_path"] == pink, (
+    assert calls, "master did not reach the band solver"
+    first = calls[0]
+    assert first["input_path"] == pink, (
         "the loop must measure over the real input; measuring over anything "
         "else is how the white-noise version got air's sign wrong"
     )
-    assert seen["asked"], "the solver was called with no asks"
-    assert seen["style_eq_chain"], (
+    assert first["asked"], "the solver was called with no asks"
+    assert first["style_eq_chain"], (
         "the style's own EQ was not handed over, so the loop cannot see the "
         "chain it is being cancelled by"
     )
-    assert seen["solved_chain"], "the solver returned no chain to apply"
+    assert first["solved_chain"], "the solver returned no chain to apply"
+    # Any later call is band_verify correcting the finished master, and it must
+    # be measuring THAT file rather than the source -- correcting a master
+    # against a measurement of its own input would chase the wrong residual.
+    for later in calls[1:]:
+        assert later["input_path"] != pink, (
+            "the correction solved over the source, not the master it is "
+            "correcting"
+        )
+        assert later["style_eq_chain"] == "", (
+            "the correction was handed a style EQ chain; the style's EQ is "
+            "already baked into the master it is correcting"
+        )
+    seen["solved_chain"] = first["solved_chain"]
     rendered = seen.get("pre_filters") or []
     assert rendered, "loudnorm pass 1 never ran, so nothing was rendered"
     assert any(seen["solved_chain"] in pf for pf in rendered), (
