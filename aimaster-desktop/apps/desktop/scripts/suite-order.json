@@ -232,6 +232,7 @@
   "settings",
   "layers",
   "tooling",
+  "turbo-cache",
   "layout",
   "ui-language",
   "ui-consistency"

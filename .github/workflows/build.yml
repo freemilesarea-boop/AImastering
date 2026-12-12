@@ -36,7 +36,7 @@ jobs:
   # ── Checks, on ubuntu ────────────────────────────────────────────────────────
   # This is NOT the Linux product build any more: no Linux installer ships, and
   # release-draft no longer takes an asset from here (see its `files:`).  What
-  # it still is: the ONLY job that runs typecheck, lint, the 236 selftests, the
+  # it still is: the ONLY job that runs typecheck, lint, the 237 selftests, the
   # 85-step app smoke with real mouse and keyboard, and the control hit-test.
   # mac and win run the 22-step packaged smoke and nothing else, so deleting
   # this job would delete the project's end-to-end coverage — it is what caught
@@ -164,7 +164,7 @@ jobs:
       #
       # It needs the built engine (test:python-suite spawns it) and the ffmpeg
       # pair, so it sits after both are in public/bin — i.e. here, not earlier.
-      - name: Test (236 selftests, including the Python engine's collection)
+      - name: Test (237 selftests, including the Python engine's collection)
         working-directory: aimaster-desktop/apps/desktop
         run: pnpm -s test
 
@@ -1191,7 +1191,7 @@ jobs:
           # No Linux build is shipped — nobody runs the app on Linux, so the
           # AppImage and the .deb were four hundred megabytes of release asset
           # that nothing downloaded.  The ubuntu JOB stays: it is the only one
-          # that runs typecheck, lint, the 236 selftests, the 85-step app
+          # that runs typecheck, lint, the 237 selftests, the 85-step app
           # smoke and the control hit-test, and that smoke is what caught the
           # engine refusing to start without numpy.  Its artifact is now a
           # build artifact for debugging, not a release asset.
