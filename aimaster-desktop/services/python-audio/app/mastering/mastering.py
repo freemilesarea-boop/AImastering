@@ -168,6 +168,10 @@ def master_file(
     # already was.
     if genre.boost_ceiling("air") is not None:
         pipeline_kwargs["air_boost_ceiling_db"] = genre.boost_ceiling("air")
+    # The genre reaches the dynamics guard too: jazz and ambient are mastered
+    # for their range, and measured, the glue compressor takes 1.0 LU of a
+    # 2.5 LU jazz source.
+    pipeline_kwargs["genre_key"] = genre.key
 
     band_match_enabled = bool(params.get("band_match", True))
     band_preset_name = params.get("band_target_preset")

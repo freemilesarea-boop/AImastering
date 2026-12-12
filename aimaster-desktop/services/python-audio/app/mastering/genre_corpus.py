@@ -78,6 +78,7 @@ GENRE_CORPUS: dict[str, dict] = {
         "noiseGapP10": {"sub": 16.85, "low": 12.28, "mid": 7.08,
                         "pres": 12.20, "air": 19.26},
         "hfFlatness": {"p10": 0.344, "p50": 0.566, "p90": 0.685},
+        "lra": {"p10": 3.4, "p50": 4.6, "p90": 6.3, "min": 2.6, "max": 11.9},
     },
     "lofi_ai": {
         "n": 49,
@@ -93,6 +94,7 @@ GENRE_CORPUS: dict[str, dict] = {
         "noiseGapP10": {"sub": 16.38, "low": 14.41, "mid": 7.22,
                         "pres": 17.77, "air": 11.08},
         "hfFlatness": {"p10": 0.300, "p50": 0.418, "p90": 0.661},
+        "lra": {"p10": 2.6, "p50": 4.1, "p90": 6.6, "min": 2.0, "max": 8.0},
     },
     "commercial": {
         "n": 95,
@@ -110,6 +112,14 @@ GENRE_CORPUS: dict[str, dict] = {
         # here so changing it is a one-line decision with evidence behind it.
         "integratedLufs": {"p10": -10.20, "p50": -8.20, "p90": -6.80,
                            "min": -13.00, "max": -4.10},
+        # Loudness range, ffmpeg ebur128, whole files.
+        #
+        # This is the reference point for "how much dynamic range should a
+        # master have", and it says the engine's own `_MIN_LRA = 4.0` is close
+        # to the chart's p25 rather than arbitrary -- but also that the chart
+        # itself runs down to 1.2 LU, so 4.0 is not a floor every record
+        # clears.
+        "lra": {"p10": 3.0, "p50": 5.5, "p90": 9.6, "min": 1.2, "max": 12.9},
         "shapeP50": {"sub": -8.127, "low": 3.442, "mid": 2.107,
                      "pres": -3.417, "air": -16.339},
         "shapeP10": {"sub": -22.699, "low": -0.688, "mid": -1.921,

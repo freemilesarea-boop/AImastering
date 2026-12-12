@@ -22,6 +22,50 @@
     },
     "clean": {
       "cache": false
+    },
+
+    // The desktop suite reads the Python engine, which turbo does not hash by
+    // default.
+    //
+    // `pnpm test` answered "✓ 236/236 selftests passed in 1244.6s / 2 cached /
+    // FULL TURBO" on a tree whose mastering engine had just been rewritten.
+    // 1244.6s was the PREVIOUS run's duration, read back out of the cache.
+    //
+    // Measured: appending a line to
+    // services/python-audio/app/mastering/genres.py left this task hashed at
+    // 708a4b95e7ee55b1 — byte-identical. Turbo's default inputs are the files
+    // inside the package plus its workspace dependencies' hashes, and
+    // services/python-audio is neither: it has no package.json, so despite
+    // `services/*` being a pnpm workspace glob, neither pnpm nor turbo sees
+    // the directory. Two steps of the suite do read it — test:python-suite
+    // asks pytest to plan the Python suite, test:python-rpc spawns the engine
+    // — so a Python change that broke either was reported green, from cache.
+    //
+    // $TURBO_DEFAULT$ is load-bearing: declaring `inputs` REPLACES the
+    // defaults, so without it the app's own source would stop invalidating
+    // this task — the same defect pointed the other way.
+    //
+    // The exclusions are not tidiness. The first attempt was the bare
+    // `**` glob, and it pulled in 178 files of __pycache__ and .pytest_cache,
+    // which the Python suite rewrites every run: a hash that moves on its own
+    // never hits, so the cache stops working and that is indistinguishable
+    // from it working. Nothing else is excluded — audio fixtures are not,
+    // because a committed fixture IS an input and excluding it would recreate
+    // the bug this block exists to fix.
+    //
+    // apps/desktop/scripts/turbo-cache-selftest.ts holds all of this down,
+    // including by asking turbo for the hash twice with a Python file changed
+    // in between.
+    "@aimaster/desktop#test": {
+      "dependsOn": ["^build"],
+      "outputs": ["coverage/**"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "../../services/python-audio/**",
+        "!../../services/python-audio/**/__pycache__/**",
+        "!../../services/python-audio/**/*.pyc",
+        "!../../services/python-audio/.pytest_cache/**"
+      ]
     }
   }
 }

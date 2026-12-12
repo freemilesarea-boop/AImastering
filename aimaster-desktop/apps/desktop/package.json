@@ -1,7 +1,7 @@
 {
   "name": "@aimaster/desktop",
   "version": "3.8.0",
-  "description": "LV DAW — local commercial-grade mastering for desktop",
+  "description": "LV DAW \u2014 local commercial-grade mastering for desktop",
   "homepage": "https://github.com/freemilesarea-boop/AImastering",
   "author": {
     "name": "Louver",
@@ -168,6 +168,7 @@
     "test:session-schema": "tsx scripts/session-schema-selftest.ts",
     "test:session-repair": "tsx scripts/session-repair-selftest.ts",
     "test:tooling": "tsx scripts/tooling-selftest.ts",
+    "test:turbo-cache": "tsx scripts/turbo-cache-selftest.ts",
     "test:undo-redo": "tsx scripts/undo-redo-selftest.ts",
     "test:model-dispatch": "tsx scripts/model-dispatch-selftest.ts",
     "test:model-install": "tsx scripts/model-install-selftest.ts",

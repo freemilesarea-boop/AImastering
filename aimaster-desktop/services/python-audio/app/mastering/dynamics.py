@@ -108,6 +108,7 @@ def build_dynamics_filter(
     input_peak_db: float = 0.0,
     *,
     protection_log: list[dict] | None = None,
+    ratio_ceiling: float | None = None,
 ) -> str:
     """
     Return comma-separated FFmpeg filter string (Stage 4).
@@ -116,6 +117,11 @@ def build_dynamics_filter(
     are applied unconditionally.  When `protection_log` is provided, every
     clamp the engine had to make is appended so the pipeline can surface
     "보컬 보호 모드 적용됨" to the user.
+
+    `ratio_ceiling` is `dynamics_guard.compressor_ratio_ceiling`'s answer: a
+    cap on how hard this input may be squeezed, measured from how much range
+    the input has left.  None means no cap.  It is applied BEFORE the vocal
+    clamps, which only ever tighten, so whichever is stricter wins.
     """
     parts: list[str] = []
 
@@ -128,6 +134,8 @@ def build_dynamics_filter(
             log("INFO", f"Pre-gain: {reduction_db:.2f} dB (input peak={input_peak_db:.2f} dBFS)")
 
     c = _STYLE_COMP.get(style, _STYLE_COMP["balanced"])
+    if ratio_ceiling is not None and float(c.get("ratio", 1.0)) > float(ratio_ceiling):
+        c = {**c, "ratio": float(ratio_ceiling)}
     # Vocal-protection clamp: ratio ≤ 2.0, attack ≥ 25 ms, makeup ≤ 0.7 dB
     c_protected, applied_clamps = clamp_compressor_params(c)
     if protection_log is not None:
