@@ -582,6 +582,30 @@ export const dbToGain = (db: number): number => (db <= -144 ? 0 : Math.pow(10, d
 /** Longest bypass alignment this kit will hold — well past the rack's worst. */
 const BYPASS_DELAY_MAX_SEC = 0.05;
 
+/**
+ * Fade before the wet path is cut loose, so bypassing is not a click.
+ *
+ * 20 ms is long enough that the step is inaudible and short enough that the
+ * button still feels immediate.  The disconnect waits for it plus a margin,
+ * because a `setTimeout` in a busy renderer runs late and cutting the path
+ * while the ramp is still running is the click this exists to avoid.
+ */
+const BYPASS_FADE_SEC = 0.02;
+const BYPASS_DISCONNECT_MARGIN_MS = 30;
+
+/**
+ * True for an `OfflineAudioContext`.
+ *
+ * `startRendering` is what makes a context offline, and an `AudioContext` does
+ * not have it.  The distinction matters because an offline render has no wall
+ * clock: a `setTimeout` scheduled during one fires after the render has already
+ * finished, so the fade-then-disconnect dance has to collapse into a single
+ * step there.
+ */
+function isOffline(ctx: BaseAudioContext): boolean {
+  return typeof (ctx as OfflineAudioContext).startRendering === 'function';
+}
+
 export function withBypass(
   ctx: BaseAudioContext,
   build: (input: GainNode, output: GainNode) => {
@@ -605,6 +629,51 @@ export function withBypass(
 
   const built = build(input, wet);
   wet.connect(output);
+  let wetConnected = true;
+  let pendingDisconnect: ReturnType<typeof setTimeout> | null = null;
+  // The host calls `setBypass` once at creation, to put a device into the
+  // state the session saved.  That call is not a button press and must not
+  // fade: a device built bypassed would otherwise be briefly audible at full
+  // level while the ramp ran, which on session load is 20 ms of a reverb
+  // nobody asked to hear.
+  let bypassInitialised = false;
+
+  // A BYPASSED DEVICE USED TO COST EXACTLY WHAT AN ACTIVE ONE COSTS.
+  //
+  // `setBypass` set `wet.gain.value = 0` and left `wet.connect(output)` in
+  // place.  A gain of zero does not stop the nodes upstream of it from being
+  // rendered: Web Audio skips a subgraph when it cannot reach the
+  // destination, not when it is quiet.  Measured, rendering 4 s of audio
+  // through one device (median of 7, this container):
+  //
+  //     device        no device   active   gain bypass   output disconnected
+  //     shimmer            7.3     582.5         617.2                   6.5
+  //     reverb             4.0     168.2         140.2                   4.0
+  //     amp                4.4     209.4         238.0                   6.7
+  //     mbcomp             4.1     102.0          98.0                   5.1
+  //
+  // So a rack of devices the user had switched off was still eating the whole
+  // budget, and `offline: true` devices — which the host bypasses
+  // unconditionally because they cannot run live at all — were paying full
+  // price to do nothing.
+  //
+  // Disconnecting the INPUT instead does not work and is worse: the nodes
+  // still reach the destination, so they still render, and shimmer measured
+  // 705.7 ms that way.  It is the output side that has to go.
+  const connectWet = (): void => {
+    if (wetConnected) return;
+    wet.connect(output);
+    wetConnected = true;
+  };
+  const disconnectWet = (): void => {
+    if (!wetConnected) return;
+    try {
+      wet.disconnect(output);
+    } catch {
+      // Already gone — disconnecting twice is not an error worth raising.
+    }
+    wetConnected = false;
+  };
 
   // Bypass must not change alignment: the dry signal goes through a delay
   // line the HOST sets to whatever this device declares, so bypassing a
@@ -631,8 +700,43 @@ export function withBypass(
     ...(built.automatable ? { automatable: built.automatable } : {}),
     ...(built.drives ? { drives: built.drives } : {}),
     setBypass: (bypassed) => {
-      wet.gain.value = bypassed ? 0 : 1;
-      dry.gain.value = bypassed ? 1 : 0;
+      if (pendingDisconnect !== null) {
+        clearTimeout(pendingDisconnect);
+        pendingDisconnect = null;
+      }
+
+      // Offline has no wall clock to fade against and nobody listening; the
+      // first call is initialisation rather than a button press.  Both are one
+      // step.
+      const snap = isOffline(ctx) || !bypassInitialised;
+      bypassInitialised = true;
+      if (snap) {
+        wet.gain.value = bypassed ? 0 : 1;
+        dry.gain.value = bypassed ? 1 : 0;
+        if (bypassed) disconnectWet();
+        else connectWet();
+        return;
+      }
+
+      // Reconnect BEFORE ramping up, or the first 20 ms of the device is
+      // missing; ramp down BEFORE disconnecting, or the cut is a click.
+      if (!bypassed) connectWet();
+
+      const now = ctx.currentTime;
+      const to = (p: AudioParam, target: number): void => {
+        p.cancelScheduledValues(now);
+        p.setValueAtTime(p.value, now);
+        p.linearRampToValueAtTime(target, now + BYPASS_FADE_SEC);
+      };
+      to(wet.gain, bypassed ? 0 : 1);
+      to(dry.gain, bypassed ? 1 : 0);
+
+      if (bypassed) {
+        pendingDisconnect = setTimeout(() => {
+          pendingDisconnect = null;
+          disconnectWet();
+        }, BYPASS_FADE_SEC * 1000 + BYPASS_DISCONNECT_MARGIN_MS);
+      }
     },
     setBypassLatency: (samples) => {
       bypassLine.delayTime.value =
@@ -649,7 +753,16 @@ export function withBypass(
     ...(built.reduction ? { reduction: built.reduction } : {}),
     ...(built.analyse ? { analyse: built.analyse } : {}),
     ...(built.scope ? { scope: built.scope } : {}),
-    dispose: () => { built.dispose?.(); },
+    dispose: () => {
+      // A pending disconnect holds this closure, and the closure holds the
+      // whole device.  Leaving it armed keeps a disposed rack alive until it
+      // fires.
+      if (pendingDisconnect !== null) {
+        clearTimeout(pendingDisconnect);
+        pendingDisconnect = null;
+      }
+      built.dispose?.();
+    },
   };
 }
 

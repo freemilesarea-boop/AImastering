@@ -169,6 +169,7 @@
     "test:session-repair": "tsx scripts/session-repair-selftest.ts",
     "test:tooling": "tsx scripts/tooling-selftest.ts",
     "test:turbo-cache": "tsx scripts/turbo-cache-selftest.ts",
+    "test:bypass-cost": "tsx scripts/bypass-cost-selftest.ts",
     "test:undo-redo": "tsx scripts/undo-redo-selftest.ts",
     "test:model-dispatch": "tsx scripts/model-dispatch-selftest.ts",
     "test:model-install": "tsx scripts/model-install-selftest.ts",

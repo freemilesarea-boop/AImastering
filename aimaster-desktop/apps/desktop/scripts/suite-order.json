@@ -233,6 +233,7 @@
   "layers",
   "tooling",
   "turbo-cache",
+  "bypass-cost",
   "layout",
   "ui-language",
   "ui-consistency"
