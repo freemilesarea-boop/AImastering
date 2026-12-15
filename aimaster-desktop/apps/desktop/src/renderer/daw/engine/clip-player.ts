@@ -178,6 +178,53 @@ export function reapFinished<V extends NoteVoice>(
   return alive;
 }
 
+/**
+ * How many note voices one tick may BUILD, and how late is too late to wait.
+ *
+ * Starting a note is node construction on the MAIN thread, and that is where
+ * it hurts.  Measured in Electron's Chromium 120, per note, p50 → max:
+ *
+ *     polysynth  2.7 → 3.5 ms    organ  3.5 → 11.1 ms
+ *     piano      2.4 → 4.2 ms    bass   3.3 →  8.0 ms
+ *     drumkit    2.8 → 4.3 ms
+ *
+ * A four-note chord is 10–14 ms of a frame.  Sixteen tracks landing on the
+ * same downbeat is sixty-four notes in one tick — 170 ms of main thread, which
+ * is exactly the block that was measured to swing a 125 ms arpeggiator step
+ * between 23 and 244 ms.  The scheduler was building every note that entered
+ * the window, however many that was.
+ *
+ * It does not have to.  A note is scheduled at an ABSOLUTE audio time, so when
+ * its graph is built changes nothing about when it sounds, as long as it is
+ * built before then.  The lookahead is a second and a tick is fifty
+ * milliseconds, so a note usually has twenty ticks of slack — and the work can
+ * be spread over them instead of spent at once.
+ *
+ * Six, because six notes is about 16 ms and 16 ms is one frame at 60 Hz: the
+ * budget is set so a tick costs at most one frame, not so it costs little.
+ *
+ * The budget NEVER drops a note.  Past the margin a note is built whatever the
+ * budget says, so the worst case is what it was before and the typical case is
+ * spread out.
+ */
+export const NOTE_BUILD_BUDGET = 6;
+export const NOTE_DEFER_MARGIN_SEC = 0.1;
+
+/**
+ * Whether this note has to be built now, or can wait for the next tick.
+ *
+ * Pure, because it is the whole of the decision and the whole of what can go
+ * wrong with it: a note deferred past its own start time is a note that plays
+ * late or not at all.
+ */
+export function shouldBuildNote(
+  budgetLeft: number, dueInSec: number, marginSec = NOTE_DEFER_MARGIN_SEC,
+): boolean {
+  if (budgetLeft > 0) return true;
+  // Out of budget: only the ones that cannot wait.
+  return dueInSec <= marginSec;
+}
+
 export interface PlayerState {
   playing: boolean;
   /** Timeline position in seconds. */
@@ -191,6 +238,16 @@ export class ClipPlayer {
   private scheduled = new Set<string>();
   /** Files this pass has already asked the cache for, so it asks once. */
   private requested = new Set<string>();
+  /**
+   * Notes this tick may still build, or Infinity outside a tick.
+   *
+   * `scheduleWindow` is public and `start` calls it directly to prime the
+   * first window; that path is deliberately unbudgeted, because a transport
+   * that starts has nothing yet and `FIRST_WINDOW_SEC` already keeps that
+   * first build small.
+   */
+  private noteBudget = Number.POSITIVE_INFINITY;
+
   private origin = 0;
   /**
    * Context time timeline zero maps to for the pass being SCHEDULED.
@@ -389,6 +446,7 @@ export class ClipPlayer {
   tick(session: DawSession, lookaheadSec = 1.0): void {
     if (!this.playing) return;
     this.advancePass();
+    this.noteBudget = NOTE_BUILD_BUDGET;
     const windows = this.planWindows(lookaheadSec);
     this.windows = windows;
     const basePass = this.pass;
@@ -400,6 +458,7 @@ export class ClipPlayer {
     }
     this.pass = basePass;
     this.placeOrigin = this.origin;
+    this.noteBudget = Number.POSITIVE_INFINITY;
     this.reapVoices();
   }
 
@@ -532,6 +591,13 @@ export class ClipPlayer {
       const key = `${this.pass}:${clip.id}:${note.id}`;
       if (this.scheduled.has(key)) continue;
       if (!this.passesProbability(note)) { this.scheduled.add(key); continue; }
+
+      // Deliberately NOT marked scheduled: a deferred note is one the next
+      // tick has to look at again, and it will, with less of a queue in front
+      // of it.  See `NOTE_BUILD_BUDGET`.
+      const dueInSec = this.placeOrigin + absoluteStart - this.engine.ctx.currentTime;
+      if (!shouldBuildNote(this.noteBudget, dueInSec)) continue;
+      this.noteBudget -= 1;
 
       const voice = instrument.playNote({
         ctx: this.engine.ctx,

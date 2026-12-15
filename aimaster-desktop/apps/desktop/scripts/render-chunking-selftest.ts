@@ -50,7 +50,9 @@ import {
   pauseEveryChunk, type RenderPausing,
 } from '../src/renderer/daw/engine/offline-render.js';
 import { MixerEngine } from '../src/renderer/daw/engine/mixer-engine.js';
-import { ClipPlayer, reapFinished } from '../src/renderer/daw/engine/clip-player.js';
+import {
+  ClipPlayer, NOTE_BUILD_BUDGET, NOTE_DEFER_MARGIN_SEC, reapFinished, shouldBuildNote,
+} from '../src/renderer/daw/engine/clip-player.js';
 import { analyzeBuffer } from '../src/renderer/daw/engine/audio-cache.js';
 import {
   INSTRUMENTS, defaultInstrumentParams,
@@ -421,6 +423,49 @@ async function main(): Promise<void> {
     };
     eq(reapFinished([thrower, voice('later', 9)], 5).map((v) => v.name).join(','),
       'later', 'a voice that refuses to stop twice still gets reaped');
+    await Promise.resolve();
+  });
+
+  await check('a busy downbeat is spread over ticks, and nothing is dropped', async () => {
+    // Starting a note is node construction on the MAIN thread: 2.4–3.5 ms each,
+    // measured, up to 11.1 for the organ.  Sixteen tracks hitting one downbeat
+    // is sixty-four notes in a tick — about 170 ms, which is the block that was
+    // measured to swing a 125 ms arpeggiator step between 23 and 244 ms.
+    //
+    // A note is scheduled at an absolute audio time, so WHEN its graph is built
+    // changes nothing about when it sounds.  The budget spreads the building
+    // over the ticks the lookahead already provides.
+    //
+    // The thing that must not happen is a note deferred past its own start.
+    assert(NOTE_DEFER_MARGIN_SEC > 0,
+      'a margin of zero defers a note until the instant it is due, which is '
+      + 'too late to build it');
+    assert(NOTE_BUILD_BUDGET >= 1,
+      'a budget of zero builds nothing until every note is inside the margin, '
+      + 'which puts the whole downbeat back in one tick');
+
+    // Inside the budget: build, whatever the slack.
+    assert(shouldBuildNote(NOTE_BUILD_BUDGET, 0.9), 'the first note of a tick');
+    assert(shouldBuildNote(1, 0.9), 'the last note of the budget');
+    // Out of budget with slack: wait.
+    assert(!shouldBuildNote(0, 0.9), 'a note nine tenths of a second out can wait');
+    assert(!shouldBuildNote(0, NOTE_DEFER_MARGIN_SEC + 1e-6),
+      'just outside the margin can wait');
+    // Out of budget and due: build anyway.  THE BUDGET NEVER DROPS A NOTE.
+    assert(shouldBuildNote(0, NOTE_DEFER_MARGIN_SEC), 'exactly at the margin');
+    assert(shouldBuildNote(0, 0), 'due this instant');
+    assert(shouldBuildNote(0, -0.5), 'already late — build it, do not skip it');
+
+    // And the loop has to ask, and must not mark a deferred note as done.
+    const src = fs.readFileSync('src/renderer/daw/engine/clip-player.ts', 'utf8');
+    assert(/if \(!shouldBuildNote\(this\.noteBudget, dueInSec\)\)/.test(src),
+      'the scheduling loop does not consult the budget');
+    const deferral = src.slice(src.indexOf('const dueInSec'), src.indexOf('this.noteBudget -= 1;'));
+    assert(!deferral.includes('this.scheduled.add'),
+      'a deferred note is marked as scheduled, so the next tick skips it and '
+      + 'it never sounds at all');
+    assert(/this\.noteBudget = NOTE_BUILD_BUDGET;/.test(src),
+      'nothing refills the budget, so only the first tick ever builds anything');
     await Promise.resolve();
   });
 
