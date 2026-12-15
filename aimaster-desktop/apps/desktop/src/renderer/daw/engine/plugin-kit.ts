@@ -1330,16 +1330,92 @@ export interface DetectorLag {
   output: AudioNode;
 }
 
+/**
+ * How many of the six poles go into one `IIRFilterNode`.
+ *
+ * THIS IS THE MOST EXPENSIVE OBJECT IN THE APP, and it was six nodes.
+ * Measured in Electron's Chromium 120, rendering 4 s of audio (median of 5,
+ * net of an empty render):
+ *
+ *     absShaper(32769) alone                        1.6 ms
+ *     detectorLag, six one-pole nodes              58.1 ms
+ *     detectorLag, three two-pole nodes            35.8 ms
+ *     envelopeFollower (two lags and the shapers)  122.5 ms
+ *
+ * The 32,769-point rectifier curve, which looks like the extravagant thing
+ * here, is not the cost.  The node count is: `IIRFilterNode` is expensive per
+ * node, Chromium will not prune it at any count, and every device with an
+ * attack or a release knob builds one or two of these — which is eight of the
+ * ten most expensive devices in the engine.
+ *
+ * Six identical one-poles and three identical two-poles are the same filter.
+ * A section of `poles` coincident poles at z = 1−a is
+ *
+ *     H(z) = aᵖ / (1 − a z⁻¹)ᵖ
+ *
+ * so the only question is how far the pairing can go before float32 gives out,
+ * and that is a measurement rather than an opinion.  Worst absolute error in
+ * the step response against the shipped six-node cascade, over the whole
+ * settling time, at every time constant a device can ask for:
+ *
+ *     asked    1-pole×6   2-pole×3   3-pole×2   6-pole×1
+ *        9ms    0.0e+00    6.0e-08    6.0e-08    1.8e-04
+ *       50ms    0.0e+00    6.0e-08    6.0e-08    8.9e+10
+ *      200ms    0.0e+00    6.0e-08    1.5e-06   diverged
+ *     1000ms    0.0e+00    6.0e-08    3.2e-04   diverged
+ *     2000ms    0.0e+00    6.0e-08    4.1e-04   diverged
+ *
+ * (The 1-pole×6 column is this same code asked for one pole per section, and
+ * it reproduces the cascade to the last bit, which is what says the expansion
+ * below is right rather than merely cheap.)
+ *
+ * One node holding all six would have been 61 % cheaper and is unusable: six
+ * coincident poles that close to z = 1 expand to coefficients near
+ * [1, −6, 15, −20, 15, −6, 1], and subtracting those in float32 leaves
+ * nothing of the signal — it is already wrong at the fastest setting and
+ * explodes by 50 ms.  Three poles survive the fast end and come apart on long
+ * releases, which is the setting a mix actually uses.  Two is the answer: the
+ * same filter to within float32's own epsilon at every setting, in half the
+ * nodes.
+ */
+export const DETECTOR_POLES_PER_SECTION = 2;
+
 export function detectorLag(ctx: BaseAudioContext, timeMs: number): DetectorLag {
   const a = 1 - Math.exp(-1 / (detectorTau(timeMs) * ctx.sampleRate));
-  const first = ctx.createIIRFilter([a, 0], [1, -(1 - a)]);
-  let last: AudioNode = first;
-  for (let i = 1; i < DETECTOR_POLES; i++) {
-    const next = ctx.createIIRFilter([a, 0], [1, -(1 - a)]);
-    last.connect(next);
-    last = next;
+  const r = 1 - a;
+
+  /** One section: `poles` coincident poles at z = r, as one node. */
+  const section = (poles: number): AudioNode => {
+    // (1 − r z⁻¹)ᵖ, straight off the binomial theorem:
+    //
+    //     (1 − r z⁻¹)ᵖ = Σ C(p,k) (−r)ᵏ z⁻ᵏ
+    //
+    // Written as the closed form rather than multiplied out term by term, so
+    // nothing here reads a half-finished array — the version that did had to
+    // walk the array backwards to stay correct, which is a subtlety the
+    // coefficients do not actually need.
+    const feedback: number[] = [];
+    let binomial = 1;
+    for (let k = 0; k <= poles; k++) {
+      feedback.push(binomial * (-r) ** k);
+      binomial = (binomial * (poles - k)) / (k + 1);
+    }
+    const feedforward = [a ** poles, ...new Array<number>(poles).fill(0)];
+    return ctx.createIIRFilter(feedforward, feedback);
+  };
+
+  // An odd pole count leaves a one-pole section at the end rather than
+  // rounding the filter to something else.
+  let first: AudioNode | null = null;
+  let last: AudioNode | null = null;
+  for (let left = DETECTOR_POLES; left > 0;) {
+    const poles = Math.min(DETECTOR_POLES_PER_SECTION, left);
+    const node = section(poles);
+    if (last === null) first = node; else last.connect(node);
+    last = node;
+    left -= poles;
   }
-  return { input: first, output: last };
+  return { input: first as AudioNode, output: last as AudioNode };
 }
 
 /**

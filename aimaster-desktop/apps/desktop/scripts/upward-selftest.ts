@@ -26,8 +26,8 @@ import { OfflineAudioContext } from './lib/offline-audio-context.js';
 (globalThis as unknown as { OfflineAudioContext: unknown }).OfflineAudioContext = OfflineAudioContext;
 
 import {
-  DETECTOR_MIN_MS, DETECTOR_POLES, DETECTOR_SETTLE, absShaper, detectorLag,
-  envelopeFollower, smoother,
+  DETECTOR_MIN_MS, DETECTOR_POLES, DETECTOR_SETTLE,
+  absShaper, detectorLag, detectorTau, envelopeFollower, smoother,
 } from '../src/renderer/daw/engine/plugin-kit.js';
 import { findPlugin } from '../src/renderer/daw/engine/plugins.js';
 import { PLUGIN_PRESETS } from '../src/renderer/daw/engine/plugin-presets.js';
@@ -269,6 +269,62 @@ async function main(): Promise<void> {
     // gate on a signal that has already stopped.  Identical real poles cannot
     // do that at any count.
     assert(DETECTOR_POLES >= 4, `${DETECTOR_POLES} poles is not enough to reject the ripple`);
+  });
+
+  await check('pairing the poles into fewer nodes did not change the filter', async () => {
+    // `detectorLag` holds six poles in three two-pole nodes rather than six
+    // one-pole nodes, because the node count was the single most expensive
+    // thing in the engine: six one-poles measured 58.1 ms per 4 s of audio in
+    // Chromium 120, three two-poles 35.8 ms, and eight of the ten dearest
+    // devices build one or two of these.
+    //
+    // The whole claim is that they are THE SAME FILTER.  So the reference
+    // here is a one-pole cascade built in this file, from the same pole, with
+    // no reference to how the engine chooses to group them.
+    //
+    // This one IS behavioural, unlike the construction check above it, and it
+    // took a measurement to find that out.  The worry was that this renderer
+    // computes in wider arithmetic than Chromium — which is exactly what hides
+    // the biquad failure that check exists for — and so would pass at any
+    // section size.  It does not.  Asked for three poles per node it reports
+    // 3.72e-04 at a 1000 ms release, where Chromium measured 3.2e-04; asked
+    // for six it reports 1.88e-04 at 9 ms against Chromium's 1.8e-04.  The two
+    // renderers agree, so the ceiling of two needs no structural check to hold
+    // it up: this one fires on three and on six, at the setting where each
+    // gives out.
+    const stepThrough = async (
+      ms: number, wire: (ctx: OfflineAudioContext) => { input: AudioNode; output: AudioNode },
+    ): Promise<Float32Array> => {
+      const n = Math.round(SR * Math.min(14, Math.max(0.5, (ms / 1000) * 4 + 0.2)));
+      const ctx = new OfflineAudioContext(1, n, SR);
+      const buffer = ctx.createBuffer(1, n, SR);
+      buffer.getChannelData(0).fill(1);
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      const { input, output } = wire(ctx);
+      src.connect(input);
+      output.connect(ctx.destination);
+      src.start(0);
+      return (await ctx.startRendering()).getChannelData(0);
+    };
+    for (const ms of [9, 50, 200, 1000, 2000]) {
+      const shipped = await stepThrough(ms, (ctx) =>
+        detectorLag(ctx as unknown as BaseAudioContext, ms));
+      const reference = await stepThrough(ms, (ctx) => {
+        const a = 1 - Math.exp(-1 / (detectorTau(ms) * SR));
+        const nodes = Array.from({ length: DETECTOR_POLES }, () =>
+          (ctx as unknown as BaseAudioContext).createIIRFilter([a, 0], [1, -(1 - a)]));
+        for (let i = 1; i < nodes.length; i++) nodes[i - 1]!.connect(nodes[i]!);
+        return { input: nodes[0]!, output: nodes[nodes.length - 1]! };
+      });
+      let worst = 0;
+      for (let i = 0; i < reference.length; i++) {
+        worst = Math.max(worst, Math.abs(shipped[i]! - reference[i]!));
+      }
+      assert(worst <= 1e-6,
+        `a ${ms} ms lag differs from a one-pole cascade by ${worst.toExponential(2)} — `
+        + 'the sections are not the same filter');
+    }
   });
 
   await check('the envelope never goes the wrong way', async () => {
