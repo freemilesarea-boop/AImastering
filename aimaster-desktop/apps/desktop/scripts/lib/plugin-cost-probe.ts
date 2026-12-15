@@ -15,6 +15,10 @@ import {
   PLUGINS, createInstance, defaultParams, findPlugin,
   type PluginDescriptor, type PluginInstance,
 } from '../../src/renderer/daw/engine/plugins.js';
+import {
+  INSTRUMENTS, defaultInstrumentParams,
+} from '../../src/renderer/daw/engine/instruments.js';
+import { createNote } from '../../src/renderer/daw/model/midi.js';
 
 const RATE = 48000;
 
@@ -265,6 +269,100 @@ export async function measureStrategies(
   return rows;
 }
 
+/** What one instrument costs to play, in ms per `seconds` of audio. */
+export interface VoiceRow {
+  id: string;
+  name: string;
+  /** Voices scheduled over the render. */
+  voices: number;
+  ms: number;
+  /** Cost of one voice, which is the number a part's density multiplies. */
+  msPerVoice: number;
+  error?: string;
+}
+
+/**
+ * Every instrument, playing a part.
+ *
+ * THE PLUGIN TABLE MEASURES THE WRONG HALF ON ITS OWN.  A device is built once
+ * per channel; an instrument builds a voice PER NOTE, so a four-note chord on
+ * the beat is four graphs four times a second.  A part's cost is the per-voice
+ * number multiplied by how busy the part is, and nothing in this app had ever
+ * measured the per-voice number.
+ *
+ * THE NOTES ARE HELD FOR THE WHOLE RENDER, and that is not laziness.  The
+ * first version of this played a stream of short notes, which is what a part
+ * is — and it measured a bug instead of a cost.  Two call sites in the runtime
+ * threw away the voice `playNote` hands back, so nothing ever stopped those
+ * voices, so they rendered for the life of the context; this benchmark was
+ * doing the same thing, and its per-voice figure was the leak rather than the
+ * instrument.  There is no reaping inside an offline render to put that right
+ * with, so the measurement is of the steady state instead: `poly` voices
+ * sounding at once, which multiplies cleanly by however busy a part is and
+ * cannot be confused with anything accumulating.
+ *
+ * The notes are a chord rather than one note at a time, because that is what a
+ * keyboard part is and because some instruments share work across a chord
+ * while others do not.
+ */
+export async function measureInstruments(
+  seconds: number, reps: number, notesPerSec: number, poly: number,
+): Promise<{ baselineMs: number; rows: VoiceRow[] }> {
+  const frames = Math.round(seconds * RATE);
+  const base = await stat(frames, reps, () => []);
+  void notesPerSec;
+  const pitches = [60, 64, 67, 71, 74, 77];
+
+  const rows: VoiceRow[] = [];
+  for (const instrument of INSTRUMENTS) {
+    const params = defaultInstrumentParams(instrument.id);
+    let voices = 0;
+    const playInto = (ctx: OfflineAudioContext, into: GainNode): void => {
+      voices = 0;
+      for (let v = 0; v < poly; v++) {
+        instrument.playNote({
+          ctx: ctx as unknown as BaseAudioContext,
+          destination: into,
+          note: createNote({
+            id: `bench-${v}`,
+            pitch: pitches[v % pitches.length]!,
+            velocity: 0.8, channel: 0, startBeat: 0, durationBeat: 1,
+          }),
+          config: { bendRangeSemitones: 2, mpe: false },
+          when: 0,
+          durationSec: seconds,
+          params,
+        });
+        voices++;
+      }
+    };
+    try {
+      const xs: number[] = [];
+      for (let r = 0; r < reps; r++) {
+        const ctx = new OfflineAudioContext(2, frames, RATE);
+        const into = ctx.createGain();
+        into.connect(ctx.destination);
+        playInto(ctx, into);
+        const t0 = performance.now();
+        await ctx.startRendering();
+        xs.push(performance.now() - t0);
+      }
+      xs.sort((a, b) => a - b);
+      const ms = +(xs[Math.floor(xs.length / 2)]! - base.med).toFixed(2);
+      rows.push({
+        id: instrument.id, name: instrument.name, voices, ms,
+        msPerVoice: +(ms / Math.max(1, voices)).toFixed(3),
+      });
+    } catch (err) {
+      rows.push({
+        id: instrument.id, name: instrument.name, voices: 0, ms: 0, msPerVoice: 0,
+        error: String(err).slice(0, 120),
+      });
+    }
+  }
+  return { baselineMs: base.med, rows };
+}
+
 /** Default device list for the bypass and strategy tables: the expensive end. */
 export const EXPENSIVE_IDS = [
   'shimmer', 'spacereverb', 'amp', 'reverb', 'rotary',
@@ -273,7 +371,8 @@ export const EXPENSIVE_IDS = [
 
 // The driver reaches these through the page, so they have to be on the global.
 (globalThis as unknown as Record<string, unknown>).__pluginCost = {
-  measureAll, measureBypass, measureStrategies,
+  measureAll, measureBypass, measureStrategies, measureInstruments,
   EXPENSIVE_IDS, STRATEGY_NAMES,
   pluginCount: PLUGINS.length,
+  instrumentCount: INSTRUMENTS.length,
 };

@@ -13,7 +13,7 @@ import { MixerEngine } from './mixer-engine.js';
 import type { ChannelMeterReading } from '../model/channel-meter.js';
 import { LoudnessStream, type LiveLoudnessMetrics } from '../../audio/loudnessStream.js';
 import { trackClips } from '../model/session-ops.js';
-import { ClipPlayer, FIRST_WINDOW_SEC } from './clip-player.js';
+import { ClipPlayer, FIRST_WINDOW_SEC, reapFinished } from './clip-player.js';
 import { ControlRoomNode } from './control-room-node.js';
 import { DEFAULT_CONTROL_ROOM, type ControlRoomState } from '../model/control-room.js';
 import {
@@ -22,7 +22,7 @@ import {
 } from '../model/midi-insert.js';
 import { midiInsertsOf } from '../model/midi-insert-track.js';
 import { getCached, pinFiles, preloadAll } from './audio-cache.js';
-import { findInstrument } from './instruments.js';
+import { findInstrument, type InstrumentVoice } from './instruments.js';
 import { InputCapture, openCapture } from './recorder.js';
 import { Metronome } from './metronome.js';
 import { SlotPlayer, type SlotVoice } from './slot-player.js';
@@ -62,6 +62,14 @@ const ARP_MIN_STEP_SEC = 0.02;
  * is a burst of several hundred notes.  Past this, the run resumes from now.
  */
 const ARP_RESYNC_SEC = 0.5;
+
+/**
+ * How long after a one-shot voice ends before something comes back for it.
+ *
+ * A timer that fires exactly at `endsAt` tends to arrive a quantum early and
+ * find nothing finished, which costs a whole extra round trip.
+ */
+const ONE_SHOT_REAP_MARGIN_MS = 30;
 /** How long a live voice is scheduled for before the key comes up. */
 const LIVE_HOLD_SEC = 30;
 /** The same ceiling in beats — long enough that no curve ever reaches it. */
@@ -231,6 +239,32 @@ class DawRuntime {
     held: Map<string, { pitch: number; velocity: number; channel: number }>;
     insert: ArpeggiatorInsert;
   }>();
+
+  /**
+   * Voices nobody holds: an arp step, a preview click.
+   *
+   * THEY USED TO BE DROPPED ON THE FLOOR.  `playNote` hands back a voice whose
+   * `stop` disconnects everything it built, and two call sites threw that away
+   * — `previewNote` and the arp's step.  A voice that is never stopped is
+   * still connected, and a connected voice is still rendered, forever.  The
+   * cost is not theoretical and it is not small; measured in Chromium 120 with
+   * one polysynth note of 0.1 s, net of an empty render:
+   *
+   *     render length      1 s     2 s     4 s
+   *     never stopped      8.6    10.0    18.4
+   *     stopped            2.5     1.7     3.4
+   *
+   * Stopped, a finished note costs the same whatever the render; unstopped, it
+   * costs more the longer the context runs, because it never stops rendering.
+   * An arp at eight steps a second leaves 480 of them behind in a minute, and
+   * the room this app puts every instrument in — `dcCoupled`'s DC blocker — is
+   * an `IIRFilterNode`, which Chromium renders whether or not it can be heard.
+   *
+   * `reapFinished` rather than a second answer to "is this voice done": the
+   * clip player already had the only one.
+   */
+  private oneShots: { stop: (at: number) => void; endsAtCtxTime: number }[] = [];
+  private oneShotTimer: ReturnType<typeof setTimeout> | null = null;
 
   /** Every MIDI message that arrives, for the activity light and the pitch. */
   onMidiActivity: ((event: CaptureEvent) => void) | null = null;
@@ -491,7 +525,7 @@ class DawRuntime {
     const track = session.tracks.find((t) => t.id === trackId);
     const instrument = findInstrument(track?.instrumentId ?? 'polysynth');
     if (!instrument) return false;
-    instrument.playNote({
+    this.keepOneShot(instrument.playNote({
       ctx,
       destination: channel.input,
       note: createLiveNote(pitch, Math.max(0, Math.min(1, velocity))),
@@ -499,7 +533,7 @@ class DawRuntime {
       when: ctx.currentTime,
       durationSec,
       params: { ...(track?.instrumentParams ?? {}) },
-    });
+    }));
     return true;
   }
 
@@ -695,7 +729,8 @@ class DawRuntime {
     for (const step of steps) {
       // Finite one-shots — an arp step has a length, unlike a held key, so it
       // needs no gate of its own and cannot be left hanging by a lost note-off.
-      instrument.playNote({
+      // Kept, because finite is not the same as free: see `oneShots`.
+      this.keepOneShot(instrument.playNote({
         ctx,
         destination: channel.input,
         note: createLiveNote(step.pitch, step.velocity),
@@ -703,8 +738,49 @@ class DawRuntime {
         when: whenSec,
         durationSec: gateSec,
         params,
-      });
+      }));
     }
+  }
+
+  /**
+   * Hold on to a voice nobody else will, and make sure something comes back
+   * for it.
+   *
+   * The timer re-arms itself rather than being one per voice: an arp at a
+   * sixteenth is eight voices a second and eight timers a second with it, and
+   * the reap is one pass over a short list.
+   */
+  private keepOneShot(voice: InstrumentVoice): void {
+    this.oneShots.push({ stop: voice.stop, endsAtCtxTime: voice.endsAt });
+    this.scheduleOneShotReap();
+  }
+
+  private reapOneShots(): void {
+    const ctx = this.ctx;
+    if (!ctx || this.oneShots.length === 0) return;
+    this.oneShots = reapFinished(this.oneShots, ctx.currentTime);
+  }
+
+  /**
+   * Come back when the earliest of them is done.
+   *
+   * Not on the transport's tick: a preview click and a held arp both happen
+   * with the transport stopped, which is most of the time somebody is trying
+   * out a sound.
+   */
+  private scheduleOneShotReap(): void {
+    if (this.oneShotTimer !== null || this.oneShots.length === 0) return;
+    const now = this.ctx?.currentTime ?? 0;
+    let earliest = Infinity;
+    for (const v of this.oneShots) earliest = Math.min(earliest, v.endsAtCtxTime);
+    const waitMs = Number.isFinite(earliest)
+      ? Math.max(TICK_MS, (earliest - now) * 1000 + ONE_SHOT_REAP_MARGIN_MS)
+      : TICK_MS;
+    this.oneShotTimer = globalThis.setTimeout(() => {
+      this.oneShotTimer = null;
+      this.reapOneShots();
+      this.scheduleOneShotReap();
+    }, waitMs);
   }
 
   /** Take a key out of a track's held chord; stop the arp when none are left. */
@@ -749,6 +825,17 @@ class DawRuntime {
     // after the panic released the old ones.
     this.stopAllArps();
     for (const key of [...this.liveVoices.keys()]) this.releaseLive(key, 0.01);
+    // And the ones nobody is holding: a panic that leaves an arp's last steps
+    // ringing has not silenced anything.
+    if (this.oneShotTimer !== null) {
+      clearTimeout(this.oneShotTimer);
+      this.oneShotTimer = null;
+    }
+    const now = this.ctx?.currentTime ?? 0;
+    for (const voice of this.oneShots) {
+      try { voice.stop(now); } catch { /* context gone */ }
+    }
+    this.oneShots = [];
   }
 
   /** Close one track's input, or every one of them. */

@@ -4,6 +4,7 @@
 //   pnpm --filter @aimaster/desktop benchmark:plugins --bypass --strategy
 //   pnpm --filter @aimaster/desktop benchmark:plugins --seconds=8 --reps=9
 //   pnpm --filter @aimaster/desktop benchmark:plugins --ids=shimmer,reverb
+//   pnpm --filter @aimaster/desktop benchmark:plugins --instruments --poly=6
 //
 // ── Why this exists ──────────────────────────────────────────────────────────
 //
@@ -32,6 +33,12 @@
 //
 // BYPASS (`--bypass`).  The same device active and bypassed.  This is the
 // regression guard for the bypass fix: the saving should be most of the cost.
+//
+// PLAYING (`--instruments`).  Every instrument, holding `--poly` notes for the
+// whole render.  A device is built once per channel; an instrument builds a
+// voice PER NOTE, so this is the other half of the budget and the half nothing
+// here had measured.  Held rather than played as a stream, for the reason the
+// probe gives: a stream measured a leak instead of a cost.
 //
 // STRATEGY (`--strategy`).  Six wirings of the same graph, one edge different.
 // It exists to re-check the claim the fix rests on — that Web Audio skips a
@@ -70,9 +77,13 @@ const IDS = opt('ids', '').split(',').map((s) => s.trim()).filter(Boolean);
 const JSON_OUT = opt('json', '');
 const WANT_BYPASS = flag('bypass');
 const WANT_STRATEGY = flag('strategy');
+const WANT_INSTRUMENTS = flag('instruments');
+const NOTES_PER_SEC = Number(opt('notes', '4'));
+const POLY = Number(opt('poly', '4'));
 // With no mode asked for, run the one that answers "which device is the
 // problem" — that is what somebody typing this with no arguments wants.
-const WANT_ALL = flag('all') || (!WANT_BYPASS && !WANT_STRATEGY);
+const WANT_ALL = flag('all')
+  || (!WANT_BYPASS && !WANT_STRATEGY && !WANT_INSTRUMENTS);
 
 if (!Number.isFinite(SECONDS) || SECONDS <= 0) {
   console.error(`--seconds must be a positive number, got ${opt('seconds', '')}`);
@@ -94,15 +105,21 @@ interface BypassRow {
   savedPct: number | null; activeSpread: [number, number];
 }
 interface StrategyRow { id: string; byStrategy: Record<string, number> }
+interface VoiceRow {
+  id: string; name: string; voices: number; ms: number; msPerVoice: number;
+  error?: string;
+}
 interface Result {
   chromium: string;
   seconds: number;
   reps: number;
   pluginCount: number;
+  instrumentCount: number;
   strategyNames: string[];
   all?: { baselineMs: number; rows: CostRow[] };
   bypass?: { baselineMs: number; rows: BypassRow[] };
   strategy?: StrategyRow[];
+  instruments?: { baselineMs: number; rows: VoiceRow[] };
 }
 
 // ── Build the bundle the renderer will run ───────────────────────────────────
@@ -134,8 +151,9 @@ const MARKER = '__PLUGIN_COST_JSON__';
  * `lib/plugin-cost-probe.ts`, which typechecks against the engine.
  */
 function mainScript(bundlePath: string, plan: {
-  all: boolean; bypass: boolean; strategy: boolean;
+  all: boolean; bypass: boolean; strategy: boolean; instruments: boolean;
   seconds: number; reps: number; ids: string[];
+  notesPerSec: number; poly: number;
 }): string {
   return `
 const { app, BrowserWindow } = require('electron');
@@ -157,11 +175,16 @@ app.whenReady().then(async () => {
       const r = {
         chromium: '\${process.versions.chrome}',
         seconds: plan.seconds, reps: plan.reps,
-        pluginCount: p.pluginCount, strategyNames: p.STRATEGY_NAMES,
+        pluginCount: p.pluginCount, instrumentCount: p.instrumentCount,
+        strategyNames: p.STRATEGY_NAMES,
       };
       if (plan.all) r.all = await p.measureAll(plan.seconds, plan.reps);
       if (plan.bypass) r.bypass = await p.measureBypass(ids, plan.seconds, plan.reps);
       if (plan.strategy) r.strategy = await p.measureStrategies(ids, plan.seconds, plan.reps);
+      if (plan.instruments) {
+        r.instruments = await p.measureInstruments(
+          plan.seconds, plan.reps, plan.notesPerSec, plan.poly);
+      }
       return r;
     })()\`);
     process.stdout.write('\\n${MARKER}' + JSON.stringify(out) + '\\n');
@@ -245,6 +268,9 @@ async function runElectron(mainPath: string): Promise<Result> {
 
 const pad = (s: string | number, n: number): string => String(s).padStart(n);
 
+/** Below this a row is measurement noise, not a cheap device. */
+const SILENT_MS = 1;
+
 function printAll(r: Result): void {
   const a = r.all;
   if (!a) return;
@@ -309,6 +335,37 @@ function printStrategy(r: Result): void {
   console.log('   Chromium renders an IIRFilterNode fed or not, heard or not.');
 }
 
+function printInstruments(r: Result): void {
+  const inst = r.instruments;
+  if (!inst) return;
+  const rows = inst.rows.filter((x) => !x.error);
+  const broken = inst.rows.filter((x) => x.error);
+  rows.sort((a, b) => b.msPerVoice - a.msPerVoice);
+  const voices = rows[0]?.voices ?? 0;
+  console.log(`\n── Cost of playing, ms per ${r.seconds}s of audio ─────────────────────`);
+  console.log(`   ${voices} voices held throughout · empty render ${inst.baselineMs} ms`
+    + ` · ${rows.length} instruments`
+    + `${broken.length ? ` · ${broken.length} failed` : ''}\n`);
+  console.log(`   ${'ms'.padStart(8)}  ${'per voice'.padStart(10)}  instrument`);
+  for (const x of rows) {
+    // A row at the noise floor is not a free instrument, it is an instrument
+    // that made no sound — the sampler with no sample loaded reads this way,
+    // and reporting it as cheap would be the benchmark lying by omission.
+    const silent = x.ms < SILENT_MS;
+    console.log(`   ${pad(x.ms.toFixed(1), 8)}  ${pad(x.msPerVoice.toFixed(3), 10)}  ${x.id}`
+      + (silent ? '  (nothing sounded — needs something loaded to measure)' : ''));
+  }
+  for (const x of broken) console.log(`   ${pad('—', 8)}  ${pad('—', 10)}  ${x.id}  ${x.error}`);
+  // A per-voice figure is only useful next to what a part asks for, so say it.
+  const worst = rows.find((x) => x.ms >= SILENT_MS);
+  if (worst) {
+    const budget = r.seconds * 1000;
+    const atBudget = Math.floor(budget / Math.max(1e-6, worst.msPerVoice));
+    console.log(`\n   the dearest voice is ${worst.id} at ${worst.msPerVoice.toFixed(3)} ms`
+      + ` — ${atBudget} of them fill ${r.seconds}s of budget on this machine`);
+  }
+}
+
 // ── Main ─────────────────────────────────────────────────────────────────────
 
 async function main(): Promise<void> {
@@ -322,7 +379,9 @@ async function main(): Promise<void> {
     const mainPath = path.join(tmp, 'main.cjs');
     fs.writeFileSync(mainPath, mainScript(bundle, {
       all: WANT_ALL, bypass: WANT_BYPASS, strategy: WANT_STRATEGY,
+      instruments: WANT_INSTRUMENTS,
       seconds: SECONDS, reps: REPS, ids: IDS,
+      notesPerSec: NOTES_PER_SEC, poly: POLY,
     }));
 
     console.log(`launching electron${needsXvfb() ? ' under xvfb' : ''}…`);
@@ -335,6 +394,7 @@ async function main(): Promise<void> {
     printAll(result);
     printBypass(result);
     printStrategy(result);
+    printInstruments(result);
 
     if (JSON_OUT) {
       fs.writeFileSync(JSON_OUT, JSON.stringify(result, null, 1));

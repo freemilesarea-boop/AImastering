@@ -424,6 +424,54 @@ async function main(): Promise<void> {
     await Promise.resolve();
   });
 
+  await check('no voice is played and then dropped on the floor', async () => {
+    // `reapFinished` says it in its own comment: a voice whose `stop` is never
+    // called is still connected, and a connected voice is still processed.  Two
+    // call sites threw the voice away anyway — `previewNote`, so every preview
+    // click left one behind, and the arp's step, so a held chord at a
+    // sixteenth left eight a second behind.
+    //
+    // Measured in Chromium 120, one polysynth note of 0.1 s, net of an empty
+    // render:
+    //
+    //     render length      1 s     2 s     4 s
+    //     never stopped      8.6    10.0    18.4
+    //     stopped            2.5     1.7     3.4
+    //
+    // Stopped, a finished note costs the same whatever the render.  Unstopped,
+    // it costs more the longer the context runs — it never stops rendering,
+    // because the DC blocker every instrument is wrapped in is an
+    // `IIRFilterNode` and Chromium renders one of those whether or not
+    // anything can hear it.
+    //
+    // STRUCTURAL, and deliberately so: driving `DawRuntime` needs a real
+    // context, a mixer and a session, and the bug is not in what the voice
+    // does — it is in the caller forgetting it exists.  What is held here is
+    // that no call site drops one.
+    const sources = ['src/renderer/daw/engine/daw-runtime.ts',
+      'src/renderer/daw/engine/clip-player.ts'];
+    const dropped: string[] = [];
+    let calls = 0;
+    for (const file of sources) {
+      const lines = fs.readFileSync(file, 'utf8').split('\n');
+      lines.forEach((line, i) => {
+        const at = line.indexOf('.playNote(');
+        if (at === -1) return;
+        calls++;
+        const before = line.slice(0, at);
+        // Kept if the result goes somewhere: an assignment, a return, or
+        // straight into the reaper.
+        if (!/[=:]|return\s|keepOneShot\(|push\(/.test(before)) {
+          dropped.push(`${file}:${i + 1}`);
+        }
+      });
+    }
+    assert(calls >= 4, `only ${calls} playNote call sites found — has the file moved?`);
+    assert(dropped.length === 0,
+      `${dropped.join(', ')} play a voice and keep no way to stop it`);
+    await Promise.resolve();
+  });
+
   await check('every instrument declares the end it actually schedules', async () => {
     // The reap mark is the voice's own declaration, so the declaration is now
     // load-bearing in both directions: too early cuts a tail off mid-fade,
