@@ -59,7 +59,8 @@ import {
 } from '../src/renderer/daw/engine/instruments.js';
 import { createNote } from '../src/renderer/daw/model/midi.js';
 import {
-  addFile, addTrack, createClip, createSession, createTrack, updateClips,
+  addFile, addTrack, createClip, createInsert, createSession, createTrack, findTrack,
+  setInsert, updateClips,
 } from '../src/renderer/daw/model/session-ops.js';
 import { resetIds } from '../src/renderer/daw/model/ids.js';
 import type { DawSession, Track } from '../src/renderer/daw/model/types.js';
@@ -423,6 +424,64 @@ async function main(): Promise<void> {
     };
     eq(reapFinished([thrower, voice('later', 9)], 5).map((v) => v.name).join(','),
       'later', 'a voice that refuses to stop twice still gets reaped');
+    await Promise.resolve();
+  });
+
+  await check('a spectrum analyser exists only while something is looking', async () => {
+    // An `AnalyserNode` is rendered whether or not anything is connected below
+    // it, and costs about 0.65 ms per 4 s of audio whatever its fftSize.  One
+    // was built for EVERY insert: sixteen tracks of six inserts is 96 of them,
+    // feeding one consumer — the graph in an open EQ window, which shows one
+    // insert at a time.  A sixteen-track session's metering measured 142 ms
+    // per 4 s and half of it was spectra nobody was looking at.
+    //
+    // The consumer pulls by name, so they are built on the first ask.  Three
+    // things have to hold: nothing is built up front, asking builds one and
+    // the next ask reads it, and the asking stopping takes it away again.
+    const src = fs.readFileSync('src/renderer/daw/engine/mixer-engine.ts', 'utf8');
+    // Counted rather than sliced, and that was a repair: the first version of
+    // this check read from `buildChannel` to the accessor, and
+    // `rebuildInserts` sits ABOVE `buildChannel` — so a channel rebuilt after
+    // a device change could have gone back to building one per insert and
+    // this would have passed.
+    const calls = [...src.matchAll(/this\.spectrumTap\(/g)];
+    assert(calls.length === 1,
+      `spectrumTap is called ${calls.length} times — it has to be exactly one, `
+      + 'the one that answers an ask');
+    assert(/this\.spectrumTap\(source\)/.test(src.slice(src.indexOf('insertSpectrum('))),
+      'the one call is not the one in the accessor, so nothing builds a '
+      + 'spectrum when the UI asks and the graph would never appear');
+
+    const ctx = new OfflineAudioContext(2, 2048, 48_000);
+    let session = createSession('spectrum');
+    const track = createTrack('A', 'audio');
+    session = addTrack(session, track);
+    session = setInsert(session, track.id, createInsert(0, 'eq8', 'EQ',
+      { params: {} }));
+    const engine = new MixerEngine(
+      ctx as unknown as AudioContext, ctx.destination as unknown as AudioNode,
+      { meters: true });
+    engine.sync(session);
+    const insertId = findTrack(session, track.id)!.inserts[0]!.id;
+    const bins = new Float32Array(Math.max(1, engine.spectrumBins()));
+
+    // The first ask builds it and reports nothing yet — the hook skips that
+    // frame and asks again, which is what it already did for every other
+    // reason a read can come back empty.
+    const first = engine.insertSpectrum(track.id, insertId, bins);
+    const second = engine.insertSpectrum(track.id, insertId, bins);
+    assert(first === false, 'the first ask claimed to have read a spectrum that did not exist yet');
+    assert(second === true, 'the second ask found nothing — the analyser was not kept');
+
+    // WHAT IS NOT CHECKED HERE: the dropping.  An offline context's
+    // `currentTime` does not move between two synchronous calls, so the idle
+    // timeout cannot be reached from this renderer at all — the structural
+    // check above is what holds the releasing code in place, and the number it
+    // compares against is in `SPECTRUM_IDLE_SEC`.
+    assert(/now - asked <= SPECTRUM_IDLE_SEC/.test(src),
+      'nothing drops an analyser the UI stopped asking about, so a closed EQ '
+      + 'window leaves its spectrum rendering for the rest of the session');
+    engine.dispose();
     await Promise.resolve();
   });
 

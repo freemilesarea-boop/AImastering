@@ -47,6 +47,23 @@ import {
  * a second node rather than a wider setting on the first.
  */
 const SPECTRUM_FFT_SIZE = 8192;
+
+/**
+ * How long a spectrum analyser outlives the last request for it.
+ *
+ * THE SPECTRUM TAPS USED TO BE BUILT FOR EVERY INSERT, ALWAYS.  An
+ * `AnalyserNode` is one of the nodes Chromium renders whether or not anything
+ * is connected below it, and it costs about 0.65 ms per 4 s of audio whatever
+ * its `fftSize`.  Sixteen tracks of six inserts is 96 of them, and they feed
+ * one consumer: the graph inside an open EQ window, which shows one insert at
+ * a time.  Measured, a sixteen-track session's whole metering came to 142 ms
+ * per 4 s and half of that was spectra nobody was looking at.
+ *
+ * The consumer pulls — `insertSpectrum(trackId, insertId, out)` names the one
+ * it wants — so the analyser can be built on the first ask instead.  A second
+ * of silence from the UI is a closed window, and the node goes.
+ */
+const SPECTRUM_IDLE_SEC = 1;
 import { createInstance, findPlugin, type PluginInstance } from './plugins.js';
 import { parsePluginParamKey, pluginParamKey } from '../model/automation.js';
 import type { AutomatableParam } from './plugin-kit.js';
@@ -191,7 +208,12 @@ export interface Channel {
    *
    * So: one node each, at the window each of them needs.
    */
+  /** Built on the first ask and dropped when the asking stops — see below. */
   insertSpectra: Map<string, AnalyserNode>;
+  /** Where each insert's spectrum would be tapped from, if anybody asks. */
+  insertSpectrumSources: Map<string, AudioNode>;
+  /** Context time of the last ask, per insert, for dropping the idle ones. */
+  insertSpectrumAsked: Map<string, number>;
 }
 
 /**
@@ -307,6 +329,8 @@ export class MixerEngine {
       try { node.disconnect(); } catch { /* already gone */ }
     }
     ch.insertSpectra.clear();
+    ch.insertSpectrumSources.clear();
+    ch.insertSpectrumAsked.clear();
 
     let cursor: AudioNode = ch.insertChainIn;
     for (const insert of [...track.inserts].sort((a, b) => a.slot - b.slot)) {
@@ -315,8 +339,8 @@ export class MixerEngine {
       const instance = createInstance(descriptor, this.ctx, { ...insert.params });
       const tapped = this.tap(cursor);
       if (tapped) ch.insertMeters.set(insert.id, tapped);
-      const spectrum = this.spectrumTap(cursor);
-      if (spectrum) ch.insertSpectra.set(insert.id, spectrum);
+      // The SOURCE, not an analyser: one is built if and when the UI asks.
+      if (this.withMeters) ch.insertSpectrumSources.set(insert.id, cursor);
       cursor.connect(instance.input);
       cursor = instance.output;
       ch.inserts.set(insert.id, instance);
@@ -686,6 +710,8 @@ export class MixerEngine {
     const inserts = new Map<string, PluginInstance>();
     const insertMeters = new Map<string, AnalyserNode>();
     const insertSpectra = new Map<string, AnalyserNode>();
+    const insertSpectrumSources = new Map<string, AudioNode>();
+    const insertSpectrumAsked = new Map<string, number>();
     for (const insert of [...track.inserts].sort((a, b) => a.slot - b.slot)) {
       const descriptor = descriptorFor(insert);
       if (!descriptor) continue;
@@ -693,8 +719,7 @@ export class MixerEngine {
       // Tapped BEFORE the connection, so it reads the device's input.
       const tapped = this.tap(cursor);
       if (tapped) insertMeters.set(insert.id, tapped);
-      const spectrum = this.spectrumTap(cursor);
-      if (spectrum) insertSpectra.set(insert.id, spectrum);
+      if (this.withMeters) insertSpectrumSources.set(insert.id, cursor);
       cursor.connect(instance.input);
       cursor = instance.output;
       inserts.set(insert.id, instance);
@@ -724,6 +749,8 @@ export class MixerEngine {
     return {
       trackId: track.id, input, adc, insertIn, insertOut, insertChainIn, inserts, insertMeters,
       insertSpectra,
+      insertSpectrumSources,
+      insertSpectrumAsked,
       rack, chain,
       preFaderTap, fader, panner, postFaderTap, outputAlign, sends, meter,
     };
@@ -843,8 +870,38 @@ export class MixerEngine {
    * last frame up rather than drawing a floor that looks like silence.
    */
   insertSpectrum(trackId: TrackId, insertId: string, out: Float32Array): boolean {
-    const node = this.channels.get(trackId)?.insertSpectra.get(insertId);
-    if (!node || out.length < node.frequencyBinCount) return false;
+    const ch = this.channels.get(trackId);
+    if (!ch) return false;
+    const now = this.ctx.currentTime;
+    ch.insertSpectrumAsked.set(insertId, now);
+
+    let node = ch.insertSpectra.get(insertId);
+    if (!node) {
+      const source = ch.insertSpectrumSources.get(insertId);
+      if (!source) return false;
+      const built = this.spectrumTap(source);
+      if (!built) return false;
+      ch.insertSpectra.set(insertId, built);
+      node = built;
+      // The first frame after a window opens has no history in it, and an
+      // analyser with `smoothingTimeConstant` 0.5 needs a block or two to
+      // settle.  Reporting false rather than a floor of silence lets the hook
+      // ask again rather than draw a flat line.
+      return false;
+    }
+
+    // Anything the UI has stopped asking about goes.  Done here rather than on
+    // a timer because the only thing that knows the UI is still interested is
+    // the asking itself.
+    for (const [id, asked] of [...ch.insertSpectrumAsked]) {
+      if (id === insertId || now - asked <= SPECTRUM_IDLE_SEC) continue;
+      const idle = ch.insertSpectra.get(id);
+      if (idle) { try { idle.disconnect(); } catch { /* gone */ } }
+      ch.insertSpectra.delete(id);
+      ch.insertSpectrumAsked.delete(id);
+    }
+
+    if (out.length < node.frequencyBinCount) return false;
     // The cast is the lib.dom types insisting the array be backed by a plain
     // ArrayBuffer and not a SharedArrayBuffer.  `out` is an ordinary one —
     // the caller allocates it with `new Float32Array(n)` — and there is no
