@@ -178,6 +178,7 @@
     "build:separate-worker": "node scripts/build-separate-worker.mjs",
     "benchmark:stems": "tsx scripts/stem-benchmark.ts",
     "benchmark:chords": "tsx scripts/chord-benchmark.ts",
+    "benchmark:plugins": "tsx scripts/plugin-cost-benchmark.ts",
     "test:genre-presets": "tsx scripts/genre-presets-selftest.ts",
     "test:clipper": "tsx scripts/clipper-selftest.ts",
     "test:saturation": "tsx scripts/saturation-selftest.ts",
