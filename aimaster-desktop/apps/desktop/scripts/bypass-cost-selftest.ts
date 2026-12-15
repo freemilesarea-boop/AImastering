@@ -18,10 +18,13 @@
  * they cannot run live at all — paid full price to do nothing.  With the
  * output disconnected the same ten devices came back 89-99% cheaper.
  *
- * Disconnecting the INPUT instead is worse, not better: the nodes still reach
+ * Disconnecting the INPUT INSTEAD is worse, not better: the nodes still reach
  * the destination, so they still render, and shimmer measured 705.7 ms that
- * way against 582.5 active.  It is the output side that has to go, and this
- * file holds that down along with the four ways the reconnect can go wrong.
+ * way against 582.5 active.  So the output side goes first — and then, for the
+ * eight devices whose detector Chromium will not prune at all, the input side
+ * goes too, which is why a device can be rewired while it is switched off and
+ * why the dry-path sweep below exists.  This file holds all of that down,
+ * along with the four ways the reconnect can go wrong.
  *
  * WHAT IS NOT CHECKED HERE: the timing.  These renders run in the suite, on
  * whatever machine it is on, and the container this was measured in swung 4x
@@ -322,6 +325,44 @@ async function main(): Promise<void> {
     'every device returns to its own sound after a round trip',
     broken.length === 0,
     broken.length ? broken.slice(0, 6).join(' · ') : `${PLUGINS.length} devices`,
+  );
+
+  // ── Touching a knob must not cost the device its dry path ────────────────
+  //
+  // `amp` rewires itself whenever its stage count changes, and it tidied up
+  // first with a bare `input.disconnect()`.  `input` was also where the bypass
+  // delay line taps the dry signal, so that one call severed the dry path as
+  // collateral — and the channel went SILENT the next time the amp was
+  // bypassed.  Nothing caught it: the device still sounded right while it was
+  // switched on, which is when anyone was listening.
+  //
+  // `build` is now handed a separate node, so a device can disconnect
+  // everything it was given and the dry path is untouched.  This sweeps every
+  // parameter of every device because the one that broke it was not a
+  // parameter anybody would have guessed.
+  const lostDry: string[] = [];
+  for (const descriptor of PLUGINS) {
+    if (descriptor.offline) continue;
+    for (const param of descriptor.params) {
+      try {
+        const bypassed = rms(await render(descriptor.id, (i) => {
+          // The extreme is the one more likely to rewire: a stage count of one
+          // is a different graph from a stage count of four.
+          i.setParam(param.id, param.max);
+          i.setBypass?.(true);
+        }));
+        if (bypassed < 1e-5) lostDry.push(`${descriptor.id}.${param.id}`);
+      } catch {
+        // A throw is the round-trip check's finding, not this one's.
+      }
+    }
+  }
+  check(
+    'no parameter leaves a bypassed device with no dry path',
+    lostDry.length === 0,
+    lostDry.length
+      ? lostDry.slice(0, 6).join(' · ')
+      : `${PLUGINS.reduce((n, d) => n + (d.offline ? 0 : d.params.length), 0)} parameters`,
   );
 
   // ── A bypassed device must not be silent ─────────────────────────────────

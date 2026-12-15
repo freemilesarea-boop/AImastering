@@ -627,7 +627,22 @@ export function withBypass(
   const dry    = ctx.createGain();
   dry.gain.value = 0;
 
-  const built = build(input, wet);
+  // THE DEVICE IS NOT GIVEN THE NODE THE DRY PATH TAPS.
+  //
+  // `build` used to receive `input` itself, and `input` is also where the
+  // bypass delay line below taps the dry signal.  So a device that tidied its
+  // own wiring with a bare `input.disconnect()` — `amp` does, every time its
+  // stage count changes — severed the dry path as collateral, and bypassing it
+  // afterwards made the channel silent.  Handing `build` a separate node makes
+  // that unreachable: a device can disconnect everything it was given and the
+  // dry path is still there.
+  //
+  // It is also the switch for the second half of the bypass saving.  See
+  // `disconnectFeed`.
+  const feed = ctx.createGain();
+  const built = build(feed, wet);
+  input.connect(feed);
+  let feedConnected = true;
   wet.connect(output);
   let wetConnected = true;
   let pendingDisconnect: ReturnType<typeof setTimeout> | null = null;
@@ -657,9 +672,10 @@ export function withBypass(
   // unconditionally because they cannot run live at all — were paying full
   // price to do nothing.
   //
-  // Disconnecting the INPUT instead does not work and is worse: the nodes
+  // Disconnecting the INPUT INSTEAD does not work and is worse: the nodes
   // still reach the destination, so they still render, and shimmer measured
-  // 705.7 ms that way.  It is the output side that has to go.
+  // 705.7 ms that way.  The output side is the one that has to go — and then,
+  // for the devices `disconnectFeed` is about, the input side as well.
   const connectWet = (): void => {
     if (wetConnected) return;
     wet.connect(output);
@@ -673,6 +689,43 @@ export function withBypass(
       // Already gone — disconnecting twice is not an error worth raising.
     }
     wetConnected = false;
+  };
+
+  // CUTTING THE OUTPUT IS ONLY HALF OF IT.
+  //
+  // Unreachable nodes are not rendered, which is what `disconnectWet` buys.
+  // But Chromium does not prune an `IIRFilterNode`: its tail time is infinite,
+  // so it renders whether or not it can be heard AND whether or not it is fed.
+  // `detectorLag` is built from six of them, which means every device with an
+  // attack or a release knob keeps a live detector — eight of them here: gate,
+  // upward, ducker, limiter, transient, denoise, deesser, dyneq.
+  //
+  // Measured in Electron's Chromium 120, ms per 4 s of audio:
+  //
+  //     device      active   output cut   input cut   built, unwired
+  //     gate         119.9         92.0        38.4             30.0
+  //     upward       128.0         95.2        42.1             28.9
+  //     transient    124.4         88.1        39.7             27.9
+  //     limiter       63.2         44.7        23.3             17.6
+  //
+  // Cutting the output alone left a bypassed gate at 92 ms — three quarters of
+  // its active cost — because the signal still ran through the detector on its
+  // way to nothing.  Cutting the feed as well takes it to the floor.  The floor
+  // is not zero and no bypass can reach it: the nodes exist, so they render.
+  // Only not building them, or tearing them down, gets below it.
+  const connectFeed = (): void => {
+    if (feedConnected) return;
+    input.connect(feed);
+    feedConnected = true;
+  };
+  const disconnectFeed = (): void => {
+    if (!feedConnected) return;
+    try {
+      input.disconnect(feed);
+    } catch {
+      // Already gone.
+    }
+    feedConnected = false;
   };
 
   // Bypass must not change alignment: the dry signal goes through a delay
@@ -713,14 +766,16 @@ export function withBypass(
       if (snap) {
         wet.gain.value = bypassed ? 0 : 1;
         dry.gain.value = bypassed ? 1 : 0;
-        if (bypassed) disconnectWet();
-        else connectWet();
+        if (bypassed) { disconnectWet(); disconnectFeed(); } else { connectFeed(); connectWet(); }
         return;
       }
 
       // Reconnect BEFORE ramping up, or the first 20 ms of the device is
-      // missing; ramp down BEFORE disconnecting, or the cut is a click.
-      if (!bypassed) connectWet();
+      // missing; ramp down BEFORE disconnecting, or the cut is a click.  The
+      // feed goes back first: a device fed one quantum late starts its fade-in
+      // from whatever was in its delay lines, which on a reverb is the tail it
+      // had when it was switched off.
+      if (!bypassed) { connectFeed(); connectWet(); }
 
       const now = ctx.currentTime;
       const to = (p: AudioParam, target: number): void => {
@@ -734,7 +789,11 @@ export function withBypass(
       if (bypassed) {
         pendingDisconnect = setTimeout(() => {
           pendingDisconnect = null;
+          // Both at the same moment: cutting the feed first would silence a
+          // reverb's tail mid-fade, which is the click the fade exists to
+          // avoid.
           disconnectWet();
+          disconnectFeed();
         }, BYPASS_FADE_SEC * 1000 + BYPASS_DISCONNECT_MARGIN_MS);
       }
     },
