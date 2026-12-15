@@ -1208,7 +1208,101 @@ export interface Smoother {
  * It is the right kind here: these devices act on how loud a passage is, and
  * the limiter has a `lookaheadMs` and a true-peak stage for what peaks do.
  */
+/**
+ * Where the detector's worklet lives, and whether a context has it.
+ *
+ * Relative, like the recorder and stream worklets, because the renderer is
+ * served from a dev server in development and from file:// in a packaged
+ * build and only a relative URL resolves under both.
+ */
+export const DETECTOR_WORKLET_URL = './daw-detector.worklet.js';
+
+const detectorReady = new WeakSet<BaseAudioContext>();
+const detectorPending = new WeakMap<BaseAudioContext, Promise<boolean>>();
+
+/**
+ * Register the detector worklet on this context, once.
+ *
+ * Resolves false where worklets are unavailable or the module will not load,
+ * and that is not an error — `envelopeFollower` and `smoother` then build the
+ * native cascade they always did.  The worklet is 4.7–6.6× cheaper (the
+ * numbers are in the worklet file), so this is worth calling; nothing is worth
+ * breaking over it not being called.
+ */
+export async function ensureDetectorWorklet(
+  ctx: BaseAudioContext,
+  // Overridable for the selftests, which run in `node-web-audio-api` and
+  // resolve the module from the filesystem rather than from the page.  The
+  // default is the only URL the app itself ever uses.
+  url: string = DETECTOR_WORKLET_URL,
+): Promise<boolean> {
+  if (detectorReady.has(ctx)) return true;
+  const pending = detectorPending.get(ctx);
+  if (pending) return await pending;
+  if (typeof AudioWorkletNode === 'undefined' || !('audioWorklet' in ctx)) return false;
+  const attempt = (async (): Promise<boolean> => {
+    try {
+      await (ctx as AudioContext).audioWorklet.addModule(url);
+      detectorReady.add(ctx);
+      return true;
+    } catch {
+      // A packaged build that did not ship the file, a renderer without
+      // worklets, a context closed mid-load: all of them mean "use the nodes".
+      return false;
+    }
+  })();
+  detectorPending.set(ctx, attempt);
+  return await attempt;
+}
+
+/** True when `envelopeFollower` and `smoother` will build the worklet here. */
+export function detectorWorkletReady(ctx: BaseAudioContext): boolean {
+  return detectorReady.has(ctx);
+}
+
+/** The one-pole coefficient a detector asked to settle in `timeMs` runs at. */
+function detectorCoefficient(ctx: BaseAudioContext, timeMs: number): number {
+  return 1 - Math.exp(-1 / (detectorTau(timeMs) * ctx.sampleRate));
+}
+
+/** The calibration a rectified sine needs; see `smoother`'s own comment. */
+const SMOOTHER_SCALE = Math.PI / 2;
+const ENVELOPE_SCALE = Math.PI / 4;
+
+function detectorNode(
+  ctx: BaseAudioContext,
+  mode: 'smoother' | 'envelope',
+  aFast: number,
+  aSlow: number,
+): AudioWorkletNode {
+  return new AudioWorkletNode(ctx, 'daw-detector', {
+    numberOfInputs: 1,
+    numberOfOutputs: 1,
+    outputChannelCount: [1],
+    processorOptions: {
+      mode,
+      poles: DETECTOR_POLES,
+      aFast,
+      aSlow,
+      scale: mode === 'smoother' ? SMOOTHER_SCALE : ENVELOPE_SCALE,
+    },
+  });
+}
+
 export function smoother(ctx: BaseAudioContext, timeMs: number): Smoother {
+  if (detectorWorkletReady(ctx)) {
+    const node = detectorNode(ctx, 'smoother', detectorCoefficient(ctx, timeMs), 0);
+    return {
+      input: node,
+      output: node,
+      // A message rather than a rebuilt filter, and that is a repair as well
+      // as a saving: the node version builds a NEW cascade for a new time, so
+      // its state restarts from zero and the envelope drops out from under
+      // whatever was sounding.  Here the coefficient changes and the state
+      // stays where the signal left it.
+      setTimeMs: (ms) => { node.port.postMessage({ aFast: detectorCoefficient(ctx, ms) }); },
+    };
+  }
   const input = ctx.createGain();
   const output = ctx.createGain();
   output.gain.value = Math.PI / 2;
@@ -1462,6 +1556,17 @@ export interface EnvelopeFollower {
 export function envelopeFollower(
   ctx: BaseAudioContext, attackMs: number, releaseMs: number,
 ): EnvelopeFollower {
+  if (detectorWorkletReady(ctx)) {
+    const node = detectorNode(ctx, 'envelope',
+      detectorCoefficient(ctx, attackMs), detectorCoefficient(ctx, releaseMs));
+    return {
+      input: node,
+      output: node,
+      setAttackMs: (ms) => { node.port.postMessage({ aFast: detectorCoefficient(ctx, ms) }); },
+      setReleaseMs: (ms) => { node.port.postMessage({ aSlow: detectorCoefficient(ctx, ms) }); },
+      dispose: () => { try { node.disconnect(); } catch { /* context gone */ } },
+    };
+  }
   const input = ctx.createGain();
   const sum = ctx.createGain();
   const difference = ctx.createGain();

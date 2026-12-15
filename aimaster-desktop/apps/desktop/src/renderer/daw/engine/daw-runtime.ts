@@ -23,6 +23,7 @@ import {
 import { midiInsertsOf } from '../model/midi-insert-track.js';
 import { getCached, pinFiles, preloadAll } from './audio-cache.js';
 import { findInstrument, type InstrumentVoice } from './instruments.js';
+import { ensureDetectorWorklet } from './plugin-kit.js';
 import { InputCapture, openCapture } from './recorder.js';
 import { Metronome } from './metronome.js';
 import { SlotPlayer, type SlotVoice } from './slot-player.js';
@@ -960,6 +961,18 @@ class DawRuntime {
       // click was switched on before there was a context to attach to.
       this.metronome.attach(this.ctx, this.controlRoom.input);
       this.startLoudness(this.ctx, this.controlRoom.input);
+      // The detector worklet cannot be awaited here — `ensure` is synchronous
+      // and every caller depends on that — so it is started and the graph is
+      // rebuilt once it lands.  Until then every dynamics device builds the
+      // native cascade, which sounds the same and costs 4.7–6.6× more.
+      void ensureDetectorWorklet(this.ctx).then((ready) => {
+        if (!ready) return;
+        const session = this.session;
+        // Nothing built yet: the first `sync` will pick the worklet by itself.
+        if (!session) return;
+        this.engine?.invalidate();
+        this.sync(session);
+      });
       return true;
     } catch (err) {
       // eslint-disable-next-line no-console

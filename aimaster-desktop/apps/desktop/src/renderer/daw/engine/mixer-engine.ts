@@ -453,6 +453,18 @@ export class MixerEngine {
     return this.automated.get(trackId)?.has(param) ?? false;
   }
 
+  /**
+   * Forget what was built, so the next `sync` rebuilds it.
+   *
+   * For the one case where nothing about the SESSION changed but what the
+   * graph would be made of did: the detector worklet finishing its load, which
+   * turns fourteen nodes per detector into one.  Devices built before it
+   * landed hold the node cascade and sound identical — they are just dearer —
+   * so this is a performance rebuild, not a correctness one, and it happens
+   * once, at startup, before anybody has pressed play.
+   */
+  invalidate(): void { this.key = ''; }
+
   channel(trackId: TrackId): Channel | undefined { return this.channels.get(trackId); }
   /** Where things WRITE into a bus. */
   busInput(busId: BusId): GainNode | undefined { return this.buses.get(busId)?.input; }

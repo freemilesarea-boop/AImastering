@@ -115,6 +115,8 @@ interface Result {
   reps: number;
   pluginCount: number;
   instrumentCount: number;
+  /** Which detector the numbers describe — one worklet node, or fourteen. */
+  detectorWorklet: boolean;
   strategyNames: string[];
   all?: { baselineMs: number; rows: CostRow[] };
   bypass?: { baselineMs: number; rows: BypassRow[] };
@@ -150,7 +152,7 @@ const MARKER = '__PLUGIN_COST_JSON__';
  * It is glue, not measurement: everything that decides a number lives in
  * `lib/plugin-cost-probe.ts`, which typechecks against the engine.
  */
-function mainScript(bundlePath: string, plan: {
+function mainScript(pagePath: string, plan: {
   all: boolean; bypass: boolean; strategy: boolean; instruments: boolean;
   seconds: number; reps: number; ids: string[];
   notesPerSec: number; poly: number;
@@ -160,23 +162,26 @@ const { app, BrowserWindow } = require('electron');
 const fs = require('fs');
 app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
-const BUNDLE = fs.readFileSync(${JSON.stringify(bundlePath)}, 'utf8');
 const PLAN = ${JSON.stringify(plan)};
 app.whenReady().then(async () => {
   const win = new BrowserWindow({ show: false, width: 320, height: 240 });
   let code = 0;
   try {
-    await win.loadURL('data:text/html,<!doctype html><title>bench</title>');
-    await win.webContents.executeJavaScript(BUNDLE);
+    // A real directory, not a data: URL.  The detector worklet is loaded by a
+    // RELATIVE path — the same one the packaged app uses — and nothing
+    // relative resolves against data:.  Without this the benchmark would
+    // silently measure the fourteen-node fallback.
+    await win.loadFile(${JSON.stringify(pagePath)});
     const out = await win.webContents.executeJavaScript(\`(async () => {
       const p = globalThis.__pluginCost;
+      const detectorWorklet = await p.detectorWorklet();
       const plan = \${JSON.stringify(PLAN)};
       const ids = plan.ids.length ? plan.ids : p.EXPENSIVE_IDS;
       const r = {
         chromium: '\${process.versions.chrome}',
         seconds: plan.seconds, reps: plan.reps,
         pluginCount: p.pluginCount, instrumentCount: p.instrumentCount,
-        strategyNames: p.STRATEGY_NAMES,
+        strategyNames: p.STRATEGY_NAMES, detectorWorklet,
       };
       if (plan.all) r.all = await p.measureAll(plan.seconds, plan.reps);
       if (plan.bypass) r.bypass = await p.measureBypass(ids, plan.seconds, plan.reps);
@@ -376,8 +381,17 @@ async function main(): Promise<void> {
     await bundleProbe(bundle);
     console.log(`${(fs.statSync(bundle).size / 1024).toFixed(0)} KB`);
 
+    // The page, its script and the worklet it loads, all in one directory so
+    // the relative URL the engine uses resolves exactly as it does in a build.
+    fs.writeFileSync(path.join(tmp, 'index.html'),
+      '<!doctype html><meta charset="utf-8"><title>bench</title>'
+      + '<script src="probe.js"></script>');
+    fs.copyFileSync(
+      path.join(DESKTOP, 'src/renderer/public/daw-detector.worklet.js'),
+      path.join(tmp, 'daw-detector.worklet.js'));
+
     const mainPath = path.join(tmp, 'main.cjs');
-    fs.writeFileSync(mainPath, mainScript(bundle, {
+    fs.writeFileSync(mainPath, mainScript(path.join(tmp, 'index.html'), {
       all: WANT_ALL, bypass: WANT_BYPASS, strategy: WANT_STRATEGY,
       instruments: WANT_INSTRUMENTS,
       seconds: SECONDS, reps: REPS, ids: IDS,
@@ -389,6 +403,10 @@ async function main(): Promise<void> {
 
     console.log(`\nChromium ${result.chromium} · ${result.pluginCount} devices in the engine`
       + ` · median of ${result.reps} renders`);
+    console.log(result.detectorWorklet
+      ? 'Detector: the worklet — one node per detector, which is what ships.'
+      : '⚠ Detector: the FOURTEEN-NODE fallback. The worklet did not load, so'
+        + ' every dynamics device here is measured at its dearest.');
     console.log('Every number below belongs to THIS Chromium version and THIS machine.');
 
     printAll(result);

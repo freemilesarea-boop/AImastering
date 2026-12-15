@@ -19,6 +19,9 @@ import {
   INSTRUMENTS, defaultInstrumentParams,
 } from '../../src/renderer/daw/engine/instruments.js';
 import { createNote } from '../../src/renderer/daw/model/midi.js';
+import {
+  detectorWorkletReady, ensureDetectorWorklet,
+} from '../../src/renderer/daw/engine/plugin-kit.js';
 
 const RATE = 48000;
 
@@ -123,11 +126,26 @@ const WIRINGS: Record<string, Wiring> = {
 
 export const STRATEGY_NAMES = Object.keys(WIRINGS);
 
+/**
+ * A context with the detector worklet on it, where that is possible.
+ *
+ * WITHOUT THIS THE BENCHMARK MEASURES THE FALLBACK.  Eight of the ten dearest
+ * devices build a detector, and a detector is one worklet node when the module
+ * has loaded and fourteen native ones when it has not.  A page served from a
+ * `data:` URL cannot resolve the module's relative path, so the driver serves
+ * a real directory — and this waits for it.
+ */
+async function freshContext(frames: number): Promise<OfflineAudioContext> {
+  const ctx = new OfflineAudioContext(2, frames, RATE);
+  await ensureDetectorWorklet(ctx as unknown as BaseAudioContext);
+  return ctx;
+}
+
 async function renderOnce(
   frames: number,
   build: (ctx: OfflineAudioContext) => PluginInstance[],
 ): Promise<number> {
-  const ctx = new OfflineAudioContext(2, frames, RATE);
+  const ctx = await freshContext(frames);
   const src = ctx.createBufferSource();
   src.buffer = makeNoise(ctx, frames);
   let tail: AudioNode = src;
@@ -246,7 +264,7 @@ export async function measureStrategies(
     for (const [name, wire] of Object.entries(WIRINGS)) {
       const xs: number[] = [];
       for (let r = 0; r < reps; r++) {
-        const ctx = new OfflineAudioContext(2, frames, RATE);
+        const ctx = await freshContext(frames);
         const src = ctx.createBufferSource();
         src.buffer = makeNoise(ctx, frames);
         const sink = ctx.createGain();
@@ -339,7 +357,7 @@ export async function measureInstruments(
     try {
       const xs: number[] = [];
       for (let r = 0; r < reps; r++) {
-        const ctx = new OfflineAudioContext(2, frames, RATE);
+        const ctx = await freshContext(frames);
         const into = ctx.createGain();
         into.connect(ctx.destination);
         playInto(ctx, into);
@@ -375,4 +393,10 @@ export const EXPENSIVE_IDS = [
   EXPENSIVE_IDS, STRATEGY_NAMES,
   pluginCount: PLUGINS.length,
   instrumentCount: INSTRUMENTS.length,
+  // So a reader can tell which of the two detectors the numbers describe.
+  detectorWorklet: async (): Promise<boolean> => {
+    const ctx = new OfflineAudioContext(1, 128, RATE);
+    await ensureDetectorWorklet(ctx as unknown as BaseAudioContext);
+    return detectorWorkletReady(ctx as unknown as BaseAudioContext);
+  },
 };

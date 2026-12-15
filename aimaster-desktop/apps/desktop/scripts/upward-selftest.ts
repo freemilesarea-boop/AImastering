@@ -22,12 +22,22 @@
  * Run via:  pnpm --filter @aimaster/desktop test:upward
  */
 
+import { existsSync, readFileSync } from 'node:fs';
+
 import { OfflineAudioContext } from './lib/offline-audio-context.js';
 (globalThis as unknown as { OfflineAudioContext: unknown }).OfflineAudioContext = OfflineAudioContext;
+// The detector's worklet path asks for the global the browser has and Node
+// does not.  Installed here rather than inside the engine, because the engine
+// checking for a global it then has to be handed is how a capability check
+// turns into a lie.
+import { AudioWorkletNode as NodeAudioWorkletNode } from 'node-web-audio-api';
+(globalThis as unknown as { AudioWorkletNode: unknown }).AudioWorkletNode =
+  NodeAudioWorkletNode;
 
 import {
   DETECTOR_MIN_MS, DETECTOR_POLES, DETECTOR_SETTLE,
-  absShaper, detectorLag, detectorTau, envelopeFollower, smoother,
+  absShaper, detectorLag, detectorTau, ensureDetectorWorklet, envelopeFollower,
+  smoother,
 } from '../src/renderer/daw/engine/plugin-kit.js';
 import { findPlugin } from '../src/renderer/daw/engine/plugins.js';
 import { PLUGIN_PRESETS } from '../src/renderer/daw/engine/plugin-presets.js';
@@ -49,6 +59,19 @@ function close(a: number, b: number, tol: number, m: string): void {
 }
 
 const SR = 48_000;
+
+/**
+ * How far the worklet detector may differ from the node one.
+ *
+ * SET FROM THE MEASUREMENT, not from an argument about it.  The expectation
+ * was that the 32,769-point curve the node version reads |a − b| from would
+ * interpolate its way to a visible difference, so this started at 1e-3; the
+ * two actually agree to 1.2e-7 and 6.0e-8, which is float32's own epsilon.  A
+ * tolerance of 1e-3 would have let a real disagreement through — it let the
+ * first draft's factor-of-two error through in rehearsal — so it is 1e-6,
+ * which is above what was measured and far below anything audible.
+ */
+const WORKLET_TOLERANCE = 1e-6;
 const desc = findPlugin('upward')!;
 const defaults = (): Record<string, number> => {
   const q: Record<string, number> = {};
@@ -325,6 +348,93 @@ async function main(): Promise<void> {
         `a ${ms} ms lag differs from a one-pole cascade by ${worst.toExponential(2)} — `
         + 'the sections are not the same filter');
     }
+  });
+
+  await check('the worklet detector and the node detector are one filter', async () => {
+    // Eight of the ten dearest devices in the engine build one or two
+    // detectors, and a detector is fourteen native nodes.  Folded into one
+    // `AudioWorkletProcessor` it measured 4.7–6.6× cheaper in Chromium 120 —
+    // and getting cheaper per detector as the count rises, where the node
+    // version gets dearer.  The worklet is what runs when its module loaded;
+    // the nodes are what runs when it did not, and they have to be the same
+    // filter or the device sounds different depending on a file.
+    //
+    // There is one place they could differ: the node version takes the |a − b|
+    // inside max(a, b) from a 32,769-point `WaveShaper`, which interpolates
+    // between its points, while the worklet uses `Math.abs`.  Measured, that
+    // comes to 1.2e-7 — float32's own epsilon — so the worklet is very
+    // slightly the more accurate of the two and the tolerance is set from the
+    // measurement rather than from the argument.
+    const URL_ON_DISK = 'src/renderer/public/daw-detector.worklet.js';
+    const run = async (
+      kind: 'envelope' | 'smoother', worklet: boolean,
+    ): Promise<Float32Array> => {
+      const n = SR * 2;
+      const ctx = new OfflineAudioContext(1, n, SR);
+      const base = ctx as unknown as BaseAudioContext;
+      if (worklet) {
+        const ok = await ensureDetectorWorklet(base, URL_ON_DISK);
+        assert(ok, 'the detector worklet would not register in this renderer');
+      }
+      const buffer = ctx.createBuffer(1, n, SR);
+      const d = buffer.getChannelData(0);
+      // A step down, which is the shape that found every previous detector
+      // bug: a fall is where an overshoot goes negative and where a
+      // mis-scaled cascade lands somewhere other than the signal.
+      for (let i = 0; i < n; i++) d[i] = i < n / 2 ? 0.5 : 0.02;
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      const rect = absShaper(base);
+      src.connect(rect);
+      if (kind === 'envelope') {
+        const e = envelopeFollower(base, 9, 200);
+        rect.connect(e.input);
+        e.output.connect(ctx.destination);
+      } else {
+        const sm = smoother(base, 80);
+        rect.connect(sm.input);
+        sm.output.connect(ctx.destination);
+      }
+      src.start(0);
+      return (await ctx.startRendering()).getChannelData(0);
+    };
+    for (const kind of ['envelope', 'smoother'] as const) {
+      const nodes = await run(kind, false);
+      const worklet = await run(kind, true);
+      let worst = 0;
+      for (let i = 0; i < nodes.length; i++) {
+        worst = Math.max(worst, Math.abs(nodes[i]! - worklet[i]!));
+      }
+      // Reported either way, so the number is on the page rather than only in
+      // somebody's memory of having checked once.
+      assert(worst <= WORKLET_TOLERANCE,
+        `${kind}: the two differ by ${worst.toExponential(3)}, over ${WORKLET_TOLERANCE}`);
+      results.push({ name: `  ${kind}: nodes and worklet agree to ${worst.toExponential(2)}`,
+        pass: true, detail: '' });
+    }
+  });
+
+  await check('the app actually asks for the worklet', () => {
+    // The failure this codebase keeps having: a module with its own selftest
+    // that nothing in the app reaches.  Five times now.  The detector worklet
+    // would be the easiest one yet to leave dangling, because the fallback
+    // sounds identical — it is only dearer, and nothing would ever say so.
+    const kit = readFileSync('src/renderer/daw/engine/plugin-kit.ts', 'utf8');
+    const url = /DETECTOR_WORKLET_URL = '\.\/([^']+)'/.exec(kit);
+    assert(url !== null, 'the engine no longer names a worklet URL');
+    const onDisk = `src/renderer/public/${url![1]!}`;
+    assert(existsSync(onDisk), `${onDisk} is missing — the URL points at nothing`);
+
+    const runtime = readFileSync('src/renderer/daw/engine/daw-runtime.ts', 'utf8');
+    assert(/ensureDetectorWorklet\(this\.ctx\)/.test(runtime),
+      'the live context never registers the worklet');
+    assert(/this\.engine\?\.invalidate\(\)/.test(runtime),
+      'nothing rebuilds the graph once the worklet lands, so a session built '
+      + 'before it keeps the fourteen-node detectors for the whole run');
+
+    const offline = readFileSync('src/renderer/daw/engine/offline-render.ts', 'utf8');
+    assert(/await ensureDetectorWorklet\(ctx\)/.test(offline),
+      'a bounce builds the dear detector');
   });
 
   await check('the envelope never goes the wrong way', async () => {

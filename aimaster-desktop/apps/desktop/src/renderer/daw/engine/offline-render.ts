@@ -28,7 +28,7 @@ import { encodeAudioBuffer, encodeWav, type WavBitDepth, type WavMetadata } from
 import { provenanceOf } from '../model/provenance-session.js';
 import { nextId } from '../model/ids.js';
 import { DEFAULT_MIDI_CONFIG } from '../model/midi.js';
-import { probeRendererLatency } from './plugin-kit.js';
+import { ensureDetectorWorklet, probeRendererLatency } from './plugin-kit.js';
 import { insertLatency } from '../model/routing.js';
 
 export interface RenderRange {
@@ -284,6 +284,10 @@ export async function renderSession(
   const ctx = makeOfflineContext(2, Math.ceil(lengthSec * sampleRate), sampleRate);
 
   await preloadFiles(session, ctx);
+  // Here it CAN be awaited, unlike the live context, so a bounce never builds
+  // the dear version of a detector: fourteen nodes against one, on every
+  // dynamics device in the session, for the whole length of the render.
+  await ensureDetectorWorklet(ctx);
 
   const engine = new MixerEngine(ctx, ctx.destination, { meters: false });
   engine.sync(session);
