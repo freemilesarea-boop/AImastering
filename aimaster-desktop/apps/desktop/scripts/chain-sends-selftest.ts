@@ -31,14 +31,15 @@ import { readFileSync } from 'node:fs';
 
 import { INSTRUMENT_CHAINS, chainDeviceParams, findInstrumentChain } from '../src/renderer/daw/model/instrument-chains.js';
 import { chainSendPlan, loadChainWithSends } from '../src/renderer/daw/model/chain-sends.js';
+import { reverbSharingPlan, shareReverbs } from '../src/renderer/daw/model/reverb-sharing.js';
 import { findPlugin } from '../src/renderer/daw/engine/plugins.js';
 import {
-  addTrack, createBus, createSession, createTrack, findTrack,
+  addTrack, createBus, createInsert, createSession, createTrack, findTrack, setInsert,
 } from '../src/renderer/daw/model/session-ops.js';
 import { detectFeedback, computeDelayCompensation } from '../src/renderer/daw/model/routing.js';
 import { serializeDawSession, deserializeDawSession } from '../src/renderer/daw/model/session-io.js';
 import { SEND_SLOTS } from '../src/renderer/daw/model/types.js';
-import type { DawSession, Track, TrackId } from '../src/renderer/daw/model/types.js';
+import type { DawSession, Insert, Track, TrackId } from '../src/renderer/daw/model/types.js';
 
 let passed = 0;
 let failed = 0;
@@ -556,6 +557,180 @@ console.log('\n=== 악기 체인 센드 라우팅 ===\n');
       && /if \(sendRouted\) \{/.test(mixer),
     'routing is the branch, not the default',
   );
+}
+
+// ── The same move, for the mix that is already there ────────────────────────
+//
+// `loadChainWithSends` only helps somebody who has not loaded the chain yet.
+// `reverb-sharing.ts` is the same conversion applied to reverbs already on
+// tracks, and it rests on the SAME invariant: the wet/dry ratio the insert
+// delivered has to be the ratio the send delivers.  What it adds is a
+// question that one never has to ask — whether two copies are the same
+// reverb — and the answer has to be conservative, because merging two rooms
+// somebody set differently takes a musical decision away.
+{
+  const PLATE = 'reverb';
+  const plateMix = findPlugin(PLATE)?.params.find((p) => p.id === 'mix');
+
+  /** A session of `n` audio tracks each carrying the same plate at `mix`. */
+  function withPlates(
+    mixes: readonly number[], over: Partial<Insert> = {},
+  ): { session: DawSession; trackIds: TrackId[] } {
+    let session = createSession('share-test');
+    const trackIds: TrackId[] = [];
+    mixes.forEach((mix, i) => {
+      const track = createTrack(`T${i + 1}`, 'audio');
+      session = addTrack(session, track);
+      trackIds.push(track.id);
+      session = setInsert(session, track.id, createInsert(0, PLATE, 'Plate', {
+        params: { mix, decaySec: 2.2, sizeM: 24 }, ...over,
+      }));
+    });
+    return { session, trackIds };
+  }
+
+  check(
+    'the plate this file leans on still has a mix control',
+    plateMix !== undefined && plateMix.max > plateMix.min,
+    plateMix ? `mix runs ${plateMix.min}…${plateMix.max}` : 'no mix parameter — the rest is vacuous',
+  );
+
+  // THE INVARIANT.  Same as the chain's: an insert at mix m plays wet m
+  // against dry (1 − m), so a send into a fully-wet aux must carry m/(1 − m).
+  {
+    const span = (plateMix?.max ?? 1) - (plateMix?.min ?? 0);
+    const wrong: string[] = [];
+    for (const frac of [0.1, 0.2, 0.35, 0.5, 0.8]) {
+      const raw = (plateMix?.min ?? 0) + frac * span;
+      const { session, trackIds } = withPlates([raw, raw]);
+      const out = shareReverbs(session);
+      const want = Math.round(20 * Math.log10(frac / (1 - frac)) / 0.5) * 0.5;
+      for (const id of trackIds) {
+        const send = findTrack(out.session, id)?.sends[0];
+        if (!send) { wrong.push(`${frac}: no send`); continue; }
+        if (Math.abs(send.levelDb - want) > 1e-9) {
+          wrong.push(`${frac}: ${send.levelDb} dB, want ${want}`);
+        }
+      }
+    }
+    check(
+      'a shared reverb arrives at the ratio the insert delivered',
+      wrong.length === 0,
+      wrong.length === 0 ? 'five mix fractions, each to its own m/(1−m)' : wrong.join(' | '),
+    );
+  }
+
+  check('the aux is pinned fully wet, or the return is a comb filter', (() => {
+    const { session } = withPlates([0.2, 0.2]);
+    const out = shareReverbs(session);
+    const aux = auxTracks(out.session)[0];
+    return wetOf(PLATE, aux?.inserts[0]?.params ?? {}) === 1;
+  })(), 'a send into a 20 % device returns 80 % dry through a second path');
+
+  check('two copies become one aux and two sends', (() => {
+    const { session, trackIds } = withPlates([0.2, 0.2]);
+    const out = shareReverbs(session);
+    return auxTracks(out.session).length === 1
+      && out.removed === 2
+      && trackIds.every((id) => (findTrack(out.session, id)?.inserts.length ?? 1) === 0)
+      && trackIds.every((id) => (findTrack(out.session, id)?.sends.length ?? 0) === 1);
+  })(), 'the whole point: eight convolvers measured 632 ms against one at 59');
+
+  check('a different mix is still the same reverb', (() => {
+    const { session } = withPlates([0.2, 0.35]);
+    const plan = reverbSharingPlan(session);
+    const out = shareReverbs(session, plan);
+    const levels = out.session.tracks
+      .filter((t) => t.kind === 'audio')
+      .map((t) => t.sends[0]?.levelDb);
+    return plan.groups.length === 1 && auxTracks(out.session).length === 1
+      && levels.length === 2 && levels[0] !== levels[1];
+  })(), 'the mix becomes the send level, which is per track and meant to differ');
+
+  check('a nudged setting is a different room and is left alone', (() => {
+    let session = createSession('share-test');
+    const a = createTrack('A', 'audio');
+    const b = createTrack('B', 'audio');
+    session = addTrack(addTrack(session, a), b);
+    session = setInsert(session, a.id, createInsert(0, PLATE, 'Plate',
+      { params: { mix: 0.2, decaySec: 2.2 } }));
+    session = setInsert(session, b.id, createInsert(0, PLATE, 'Plate',
+      { params: { mix: 0.2, decaySec: 2.21 } }));
+    const plan = reverbSharingPlan(session);
+    return plan.groups.length === 0;
+  })(), 'somebody moved that knob on purpose; averaging it is not this tool\'s call');
+
+  check('a switched-off copy stays off, and the plan says why', (() => {
+    const { session } = withPlates([0.2, 0.2], { bypass: true });
+    const plan = reverbSharingPlan(session);
+    return plan.groups.length === 0 && plan.skipped.length === 2
+      && plan.skipped.every((s) => s.includes('꺼져'));
+  })(), 'an off device on an aux with an open send would come back ON');
+
+  check('the master is refused rather than wired into its own return', (() => {
+    let session = createSession('share-test');
+    const master = session.tracks.find((t) => t.kind === 'master');
+    const track = createTrack('A', 'audio');
+    session = addTrack(session, track);
+    if (!master) return false;
+    session = setInsert(session, master.id, createInsert(0, PLATE, 'Plate',
+      { params: { mix: 0.2 } }));
+    session = setInsert(session, track.id, createInsert(0, PLATE, 'Plate',
+      { params: { mix: 0.2 } }));
+    const plan = reverbSharingPlan(session);
+    return plan.groups.length === 0
+      && plan.skipped.some((s) => s.includes('마스터'));
+  })(), 'an aux fed FROM the master returns TO the master');
+
+  check('the device travels whole rather than being rebuilt', (() => {
+    const { session } = withPlates([0.2, 0.2]);
+    const out = shareReverbs(session);
+    const onAux = auxTracks(out.session)[0]?.inserts[0];
+    return onAux?.params['decaySec'] === 2.2 && onAux?.params['sizeM'] === 24;
+  })(), 'a device rebuilt from its id comes back on factory defaults');
+
+  check('sharing twice changes nothing the second time', (() => {
+    const { session } = withPlates([0.2, 0.2, 0.2]);
+    const once = shareReverbs(session);
+    const twice = shareReverbs(once.session);
+    return auxTracks(twice.session).length === 1
+      && twice.removed === 0
+      && twice.session.tracks.filter((t) => t.kind === 'audio')
+        .every((t) => t.sends.length === 1);
+  })(), 'the aux is matched structurally, so the second press finds it');
+
+  check('a lone reverb is left in its channel', (() => {
+    // One copy shared with nobody costs a track and an extra node and saves
+    // nothing — measured, one convolver is one convolver whichever side of a
+    // bus it sits on.  Sharing starts at two.
+    const { session, trackIds } = withPlates([0.2]);
+    const plan = reverbSharingPlan(session);
+    const out = shareReverbs(session, plan);
+    return plan.groups.length === 0
+      && auxTracks(out.session).length === 0
+      && (findTrack(out.session, trackIds[0]!)?.inserts.length ?? 0) === 1;
+  })(), 'a bus around a single device is a bus for nothing');
+
+  check('the mixer actually calls it', (() => {
+    // The one failure this feature is most likely to have: a module with its
+    // own selftest that nothing in the app reaches.  It has happened four
+    // times in this codebase already, and the tests kept passing every time.
+    const mixer = readFileSync('src/renderer/components/daw/mix/MixWindow.tsx', 'utf8');
+    return /shareReverbs\(s\)/.test(mixer)
+      && /reverbSharingPlan\(session\)/.test(mixer)
+      && /describeSharing\(sharing\)/.test(mixer);
+  })(), 'the plan drives the label and the tooltip, and the button applies it');
+
+  check('an aux set differently is not joined', (() => {
+    const { session } = withPlates([0.2, 0.2]);
+    const bus = createBus('Other Plate');
+    const aux = createTrack('Other Plate', 'aux', { input: bus.id });
+    let seeded = addTrack({ ...session, buses: [...session.buses, bus] }, aux);
+    seeded = setInsert(seeded, aux.id, createInsert(0, PLATE, 'Plate',
+      { params: { mix: 1, decaySec: 6, sizeM: 80 } }));
+    const out = shareReverbs(seeded);
+    return auxTracks(out.session).length === 2;
+  })(), 'joining a cathedral because it is also a reverb puts the group in it');
 }
 
 console.log(`\n=== ${passed} passed, ${failed} failed ===\n`);

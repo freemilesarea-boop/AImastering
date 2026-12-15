@@ -28,6 +28,7 @@ import {
   INSTRUMENT_CHAINS, chainSource, findInstrumentChain, rackFromChain,
 } from '../../../daw/model/instrument-chains.js';
 import { loadChainWithSends } from '../../../daw/model/chain-sends.js';
+import { describeSharing, reverbSharingPlan, shareReverbs } from '../../../daw/model/reverb-sharing.js';
 import { loadRack } from '../../../daw/model/rack-preset.js';
 import { PLUGINS, defaultParams, pluginLatencySamples } from '../../../daw/engine/plugins.js';
 import { dawRuntime } from '../../../daw/engine/daw-runtime.js';
@@ -113,6 +114,8 @@ export default function MixWindow() {
   // Once for the toggle and the panel both: it walks the routing graph, and
   // the panel used to be the only one asking.
   const deadEnds = deadEndBuses(session);
+  // Once for the button's label, its tooltip and whether it is live at all.
+  const sharing = reverbSharingPlan(session);
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden bg-[#0e0e15] text-zinc-200">
@@ -129,6 +132,39 @@ export default function MixWindow() {
           onClick={() => apply((s) => ({ ...s, buses: [...s.buses, createBus(nextBusName(s))] }))}
           className="px-2 py-0.5 rounded text-[10px] border border-zinc-700 bg-zinc-900 text-zinc-400"
         >+ 버스</button>
+        {/* The same aux the chain picker builds as it loads, for the mix that
+            is already there.  Measured: eight tracks each holding their own
+            copy of one 2 s plate cost 632 ms per 4 s of audio against 59 for
+            one shared — and the eighth copy costs a third more than the first,
+            so it is worse than merely eight times.  Shortening the impulses
+            instead is not the alternative and that was measured too: every
+            room already ends between −62 and −104 dB below its peak, because
+            the length is cut at the room's RT60 and RT60 is the −60 dB point.
+            The count is the lever, not the length.
+            Disabled rather than hidden when there is nothing to share, with
+            the reason in the tooltip: a button that silently does nothing is
+            the one that gets pressed twice. */}
+        <button
+          onClick={() => {
+            let message = '';
+            const problems: string[] = [];
+            apply((s) => {
+              const result = shareReverbs(s);
+              message = result.message;
+              problems.push(...result.problems);
+              return result.session;
+            });
+            for (const problem of problems.slice(0, 3)) notify(problem, 'warning');
+            if (message) notify(message);
+          }}
+          disabled={sharing.groups.length === 0}
+          title={describeSharing(sharing)}
+          className={`px-2 py-0.5 rounded text-[10px] border ${sharing.groups.length > 0
+            ? 'border-amber-700/60 bg-amber-950/40 text-amber-300'
+            : 'border-zinc-800 bg-zinc-900 text-zinc-600'}`}
+        >공간계 공유{sharing.groups.length > 0
+          ? ` (${sharing.groups.reduce((n, g) => n + g.members.length, 0)})`
+          : ''}</button>
         {/* The count of buses that swallow audio rides on the TOGGLE, not
             only on the panel behind it.
             Found by driving the app rather than by reading it: the panel is

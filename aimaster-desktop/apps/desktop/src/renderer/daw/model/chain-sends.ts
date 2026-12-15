@@ -63,7 +63,7 @@ import { SEND_SLOTS, type BusId, type DawSession, type Track, type TrackId } fro
  * reverb added to the build later is routed without this file being edited.
  * Today that is exactly the five reverbs and the three delays.
  */
-const SEND_ROUTE_CATEGORIES: readonly string[] = ['reverb', 'delay'];
+export const SEND_ROUTE_CATEGORIES: readonly string[] = ['reverb', 'delay'];
 
 /**
  * Track kinds a chain's tail cannot be thrown from, and what to say.
@@ -71,7 +71,7 @@ const SEND_ROUTE_CATEGORIES: readonly string[] = ['reverb', 'delay'];
  * Audio, instrument and aux tracks are routable; the three below are not, and
  * the reason differs for each so the message does too.
  */
-const REFUSED_KINDS: Partial<Record<Track['kind'], string>> = {
+export const REFUSED_KINDS: Partial<Record<Track['kind'], string>> = {
   master: '마스터 트랙의 공간계는 센드로 보낼 수 없습니다 — 리턴이 다시 마스터로 들어와 피드백이 됩니다',
   vca: 'VCA 는 오디오가 지나가지 않는 트랙입니다',
   folder: '폴더 트랙에는 인서트가 없습니다',
@@ -83,7 +83,7 @@ const SEND_LEVEL_MAX_DB = 12;
 /** The step the slider moves in; a derived level lands on it. */
 const SEND_LEVEL_STEP_DB = 0.5;
 
-function isSendRoutable(pluginId: string): boolean {
+export function isSendRoutable(pluginId: string): boolean {
   const descriptor = findPlugin(pluginId);
   return descriptor !== undefined && SEND_ROUTE_CATEGORIES.includes(descriptor.category);
 }
@@ -96,7 +96,7 @@ function isSendRoutable(pluginId: string): boolean {
  * would mean the build changed under this file and the caller should leave
  * the device where it is rather than guess.
  */
-function wetFraction(pluginId: string, params: Record<string, number>): number | null {
+export function wetFraction(pluginId: string, params: Record<string, number>): number | null {
   const descriptor = findPlugin(pluginId);
   if (!descriptor) return null;
   const def = descriptor.params.find((p) => p.id === 'mix' || p.id === 'mixPct');
@@ -109,7 +109,7 @@ function wetFraction(pluginId: string, params: Record<string, number>): number |
 }
 
 /** The send gain that puts a fully-wet aux at the same wet/dry ratio. */
-function sendLevelDbForWet(wet: number): number {
+export function sendLevelDbForWet(wet: number): number {
   if (wet <= 0) return SEND_LEVEL_MIN_DB;
   if (wet >= 1) return SEND_LEVEL_MAX_DB;
   const db = 20 * Math.log10(wet / (1 - wet));
@@ -360,7 +360,7 @@ function describe(
 }
 
 /** Right below the track it is a send from, so the pair reads as a pair. */
-function indexAfter(
+export function indexAfter(
   session: DawSession, trackId: TrackId, offset: number,
 ): number | undefined {
   const at = session.tracks.findIndex((t) => t.id === trackId);
@@ -375,11 +375,11 @@ function indexAfter(
  * when a bus is already called this and no aux carrying the device was found
  * to reuse — a bus somebody renamed, or deleted the aux from.
  */
-function freeBusName(session: DawSession, name: string): string {
+export function freeBusName(session: DawSession, name: string): string {
   return session.buses.some((b) => b.name === name) ? nextBusName(session, name) : name;
 }
 
-function firstFreeSendSlot(session: DawSession, trackId: TrackId): number | null {
+export function firstFreeSendSlot(session: DawSession, trackId: TrackId): number | null {
   const track = findTrack(session, trackId);
   if (!track) return null;
   for (let slot = 0; slot < SEND_SLOTS; slot++) {
