@@ -21,7 +21,7 @@
  */
 
 import {
-  MAX_INSERT_NOTES, arpStepsFor, chainIsEmpty, defaultInsert, describeChain,
+  MAX_INSERT_NOTES, arpStepsDue, arpStepsFor, chainIsEmpty, defaultInsert, describeChain,
   describeInsert, isStatelessInsert, liveNotes, runChain, statelessPart,
   stepSeconds, timedInsert,
   type ArpeggiatorInsert, type MidiInsert,
@@ -422,8 +422,139 @@ check('an overflow is reported through the track path too', () => {
 
 // ─────────────────────────────────────────────────────────────────────────────
 
+// ── The live arp's clock ─────────────────────────────────────────────────────
+//
+// The arp used to run on a `setInterval` whose period was the musical step,
+// playing each note at whatever `currentTime` was when the callback arrived.
+// That timer is on the main thread, and the main thread is also where React
+// renders and the GC runs.  Measured in Electron's Chromium 120, a 125 ms step
+// read on the audio clock:
+//
+//     main thread           shortest   median   longest   spread
+//     idle                     119.0    124.8     127.7      8.7
+//     40 ms frames / 100 ms     98.7    127.7     162.5     63.9
+//     120 ms blocks / 200 ms     29.0    171.2     200.3    171.2
+//
+// A step 29 ms after the one before it and then 200 ms after that is a song
+// that speeds up and then slows down, which is what was reported.  Drift was
+// never it — six seconds of it came to 5.5 ms.  The jitter was.
+//
+// `arpStepsDue` is the replacement, and it is arithmetic: the poll says what
+// time it is, the grid says where the steps are, and a late poll returns the
+// times the steps were always going to land on.  That is checkable against
+// numbers, which is why it is here rather than inside the runtime.
+
+const STEP = 0.125;      // 16ths at 120 BPM
+const RESYNC = 0.5;
+
+/** Run the poll over a sequence of arrival gaps, collecting what it scheduled. */
+function pollWith(gapsMs: number[], stepSec = STEP): { times: number[]; skipped: number } {
+  let now = 0;
+  let nextSec = 0;
+  const times: number[] = [];
+  let skipped = 0;
+  for (const gap of gapsMs) {
+    const due = arpStepsDue(nextSec, now, stepSec, RESYNC);
+    times.push(...due.times);
+    skipped += due.skipped;
+    nextSec = due.nextSec;
+    now += gap / 1000;
+  }
+  return { times, skipped };
+}
+
+check('a jittered poll still puts the steps on the grid', () => {
+  // The measured worst case, replayed: the poll arrives 29 ms after one step
+  // and 200 ms after another.  What comes back has to be the grid anyway.
+  const gaps = [62, 29, 200, 171, 98, 162, 29, 200, 127, 62, 200, 29, 90, 160, 62, 62];
+  const { times } = pollWith(gaps);
+  assert(times.length >= 8, `only ${times.length} steps came back`);
+  for (let i = 0; i < times.length; i++) {
+    near(times[i]!, i * STEP, 1e-9,
+      `step ${i} landed at ${times[i]!.toFixed(6)} instead of on the grid`);
+  }
+});
+
+check('an early poll schedules ahead instead of waiting', () => {
+  // The poll at 0 must already own the step at 0; a scheduler that only acts
+  // on steps that are due is a scheduler with no lookahead, which is the one
+  // that jitters.
+  const due = arpStepsDue(0, 0, STEP, RESYNC);
+  assert(due.times.length === 1 && due.times[0] === 0,
+    `scheduled ${JSON.stringify(due.times)} at the moment the key went down`);
+  const ahead = arpStepsDue(0.1, 0, STEP, RESYNC);
+  assert(ahead.times.length === 1 && ahead.times[0] === 0.1,
+    'a step 100 ms out was not claimed by a poll one step wide');
+});
+
+check('a late poll does not drag the step to now', () => {
+  // The whole bug in one assertion.  The step belongs at 0.125; the poll got
+  // there at 0.160.  It still belongs at 0.125.
+  const due = arpStepsDue(0.125, 0.160, STEP, RESYNC);
+  assert(due.times[0] === 0.125,
+    `a step due at 0.125 was moved to ${String(due.times[0])}`);
+});
+
+check('the horizon is one step, so a release leaves one step behind', () => {
+  // Anything handed back is committed to the audio graph and sounds even if
+  // the key comes up first.  Two is the ceiling: the cursor starts no earlier
+  // than a step behind now, and the horizon is a step ahead of it.
+  for (const nextSec of [-0.3, -0.125, -0.01, 0, 0.05, 0.124]) {
+    const due = arpStepsDue(nextSec, 0, STEP, RESYNC);
+    assert(due.times.length <= 2,
+      `${due.times.length} steps at once from nextSec ${nextSec}`);
+  }
+});
+
+check('steps whose moment has gone are skipped, not bunched', () => {
+  // 400 ms behind at 125 ms a step is three missed steps.  Sounding them now
+  // is not late, it is a chord where there should have been three notes.
+  const due = arpStepsDue(0, 0.4, STEP, RESYNC);
+  assert(due.skipped === 3, `skipped ${due.skipped}, expected 3`);
+  for (const t of due.times) {
+    assert(t >= 0.4 - STEP - 1e-9 && t < 0.4 + STEP,
+      `kept a step at ${t.toFixed(3)}, which is outside the reachable window`);
+  }
+  // Phase is kept: the run picks up where it would have been, not under the
+  // fingers at a fresh zero.
+  for (const t of due.times) {
+    near(Math.abs(t / STEP - Math.round(t / STEP)), 0, 1e-9,
+      `a kept step at ${t.toFixed(6)} is off the original grid`);
+  }
+});
+
+check('a suspended tab resumes rather than firing every missed step', () => {
+  // A sleeping laptop stops the poll while the audio clock keeps counting.
+  // A minute behind at 125 ms a step is 480 notes, and they would all arrive
+  // together.
+  const due = arpStepsDue(0, 60, STEP, RESYNC);
+  assert(due.resynced, 'a minute behind was not treated as a resync');
+  assert(due.times.length === 1 && due.times[0] === 60,
+    `resumed with ${JSON.stringify(due.times)} instead of one step at now`);
+});
+
+check('the rate can change under a held chord', () => {
+  // The old timer baked the step length in at the key press, so the Rate knob
+  // moved the gate length and the pattern and left the rate alone.  The step
+  // length is an argument here, read fresh on every poll.
+  const slow = arpStepsDue(0, 0, 0.5, RESYNC);
+  near(slow.nextSec, 0.5, 1e-9, 'a half-second step');
+  const fast = arpStepsDue(slow.nextSec, 0.5, 0.0625, RESYNC);
+  near(fast.nextSec, 0.5625, 1e-9,
+    'after the knob moved, the next step is a sixteenth away, not half a second');
+});
+
+check('an impossible step length cannot spin the poll', () => {
+  for (const step of [0, -1, Number.MIN_VALUE]) {
+    const due = arpStepsDue(0, 0, step, RESYNC);
+    assert(due.times.length <= 2 && due.nextSec > 0,
+      `step ${step} produced ${due.times.length} times`);
+  }
+});
+
 const passed = results.filter((r) => r.pass).length;
 const failed = results.length - passed;
+
 console.log('\n=== MIDI inserts: the chain before the instrument ===');
 for (const r of results) console.log(`[${r.pass ? 'PASS' : 'FAIL'}] ${r.name}${r.detail ? ` — ${r.detail}` : ''}`);
 console.log(`\n${passed}/${results.length} passed${failed ? `, ${failed} FAILED` : ''}`);

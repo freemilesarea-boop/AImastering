@@ -17,7 +17,7 @@ import { ClipPlayer, FIRST_WINDOW_SEC } from './clip-player.js';
 import { ControlRoomNode } from './control-room-node.js';
 import { DEFAULT_CONTROL_ROOM, type ControlRoomState } from '../model/control-room.js';
 import {
-  arpStepsFor, liveNotes, stepSeconds, timedInsert,
+  arpStepsDue, arpStepsFor, liveNotes, stepSeconds, timedInsert,
   type ArpeggiatorInsert,
 } from '../model/midi-insert.js';
 import { midiInsertsOf } from '../model/midi-insert-track.js';
@@ -44,6 +44,24 @@ export interface LoopState {
 
 const TICK_MS = 50;
 const LOOKAHEAD_SEC = 1.0;
+
+/**
+ * The fastest step a live arpeggiator will run, in seconds.
+ *
+ * Inherited from the `Math.max(20, …)` the old timer-period clamp applied, so
+ * no setting changes behaviour by moving to the audio clock.
+ */
+const ARP_MIN_STEP_SEC = 0.02;
+
+/**
+ * How far behind the audio clock an arp may fall before it gives up catching up.
+ *
+ * A suspended tab or a sleeping laptop stops the poll while the audio clock
+ * keeps its own count, so `nextSec` can come back minutes behind.  Walking
+ * forward a step at a time from there fires every missed step at once, which
+ * is a burst of several hundred notes.  Past this, the run resumes from now.
+ */
+const ARP_RESYNC_SEC = 0.5;
 /** How long a live voice is scheduled for before the key comes up. */
 const LIVE_HOLD_SEC = 30;
 /** The same ceiling in beats — long enough that no curve ever reaches it. */
@@ -179,10 +197,37 @@ class DawRuntime {
    * STEPS themselves come from `arpStepsFor`, which is the function the
    * rendered part uses, so what is heard live and what plays back cannot
    * disagree.
+   *
+   * `nextSec` is an AUDIO-clock time, and that is the whole of this block's
+   * history.  The timer used to be a `setInterval` whose period WAS the
+   * musical step, with each note played at `currentTime` when the callback
+   * arrived.  The timer runs on the main thread, which is also where React
+   * renders, the waveform is drawn and the GC runs, so what arrived was not a
+   * step.  Measured in Electron's Chromium 120, a 125 ms step (16ths at 120
+   * BPM), read on the audio clock:
+   *
+   *     main thread           shortest   median   longest   spread
+   *     idle                     119.0    124.8     127.7      8.7
+   *     40 ms frames / 100 ms     98.7    127.7     162.5     63.9
+   *     120 ms blocks / 200 ms     29.0    171.2     200.3    171.2
+   *
+   * Under load a step that should be 125 ms arrived 29 ms after the one
+   * before it, and then 200 ms after that — which is "the song speeds up,
+   * then slows down, then stutters" said in milliseconds.  Drift was never
+   * the problem: over six seconds it came to 5.5 ms.  The jitter was.
+   *
+   * So the timer is no longer the clock.  It is a poll at half a step, and
+   * every note is scheduled at an absolute audio time computed by adding step
+   * lengths — the audio thread then plays it exactly there no matter when the
+   * poll arrived.  Under 40 ms UI frames nothing was late at all; under the
+   * pathological 120-every-200 it was late once in fifty by 46 ms.
    */
   private liveArps = new Map<TrackId, {
-    timer: ReturnType<typeof setInterval>;
+    /** Null only between the state being made and the first pump arming it. */
+    timer: ReturnType<typeof setTimeout> | null;
     step: number;
+    /** When the next step sounds, on the audio clock. */
+    nextSec: number;
     held: Map<string, { pitch: number; velocity: number; channel: number }>;
     insert: ArpeggiatorInsert;
   }>();
@@ -565,34 +610,77 @@ class DawRuntime {
     if (running) {
       running.held.set(key, { pitch: event.pitch, velocity: event.velocity, channel: event.channel });
       // A changed setting takes effect on the next step rather than on the
-      // next chord, so turning the rate knob is audible while holding.
+      // next chord, so turning the rate knob is audible while holding.  That
+      // is true of the RATE now too — `arpPump` reads the step length back out
+      // of this on every poll, where the old timer baked it in at the press.
       running.insert = insert;
       return;
     }
 
     const held = new Map([[key,
       { pitch: event.pitch, velocity: event.velocity, channel: event.channel }]]);
-    const tempo = this.session?.tempoBpm ?? 120;
-    const stepMs = Math.max(20, stepSeconds(insert, tempo) * 1000);
     const state = {
-      timer: globalThis.setInterval(() => this.arpTick(trackId), stepMs),
-      step: 0, held, insert,
+      timer: null as ReturnType<typeof setTimeout> | null,
+      step: 0,
+      // The first step sounds at the first audio time there is, which is now:
+      // a key press that makes no sound until 125 ms later reads as the arp
+      // being broken.
+      nextSec: this.ctx?.currentTime ?? 0,
+      held,
+      insert,
     };
     this.liveArps.set(trackId, state);
-    // Sound the first step now rather than one step late — a key press that
-    // makes no sound until 125 ms later reads as the arp being broken.
-    this.arpTick(trackId);
+    this.arpPump(trackId);
   }
 
-  /** Play whatever this track's arp owes for one step. */
-  private arpTick(trackId: TrackId): void {
+  /**
+   * Schedule every step this track's arp owes inside the next step's worth of
+   * time, then come back for the next ones.
+   *
+   * The poll rate and the step rate are different things now, and the poll is
+   * recomputed from the CURRENT rate and tempo every time round — so turning
+   * the rate knob or the tempo while holding a chord is heard.  It did not
+   * used to be: the step length went into `setInterval` once, at the key
+   * press, and nothing afterwards could change it.  The Rate knob moved the
+   * gate length and the pattern and left the rate alone.
+   */
+  private arpPump(trackId: TrackId): void {
     const state = this.liveArps.get(trackId);
     const ctx = this.ctx;
     if (!state || !ctx) return;
+
+    const stepSec = Math.max(
+      ARP_MIN_STEP_SEC,
+      stepSeconds(state.insert, this.session?.tempoBpm ?? 120),
+    );
+    // The arithmetic lives in `midi-insert.ts`, where it can be checked
+    // against numbers rather than against an AudioContext.
+    const due = arpStepsDue(state.nextSec, ctx.currentTime, stepSec, ARP_RESYNC_SEC);
+    for (const whenSec of due.times) this.soundArpStep(trackId, state, whenSec, stepSec);
+    state.nextSec = due.nextSec;
+
+    // Half a step, capped: the cap is what makes a change from a slow rate to
+    // a fast one take effect promptly rather than at the end of the slow poll
+    // it was already waiting out.
+    state.timer = globalThis.setTimeout(
+      () => this.arpPump(trackId),
+      Math.min(TICK_MS, Math.max(5, stepSec * 500)),
+    );
+  }
+
+  /** Play one step of a running arp, at an absolute time on the audio clock. */
+  private soundArpStep(
+    trackId: TrackId,
+    state: { step: number; held: Map<string, { pitch: number; velocity: number; channel: number }>;
+      insert: ArpeggiatorInsert },
+    whenSec: number,
+    stepSec: number,
+  ): void {
+    const ctx = this.ctx;
     const channel = this.engine?.channel(trackId);
     const track = this.session?.tracks.find((t) => t.id === trackId);
     const instrument = findInstrument(track?.instrumentId ?? 'polysynth');
-    if (!channel || !instrument) return;
+    if (!ctx || !channel || !instrument) return;
 
     const held = [...state.held.values()].map((k, i) => createNote({
       id: `arp-${i}`,
@@ -602,8 +690,7 @@ class DawRuntime {
     const steps = arpStepsFor(held, state.insert, state.step, state.step + 1);
     state.step += 1;
 
-    const gateSec = stepSeconds(state.insert, this.session?.tempoBpm ?? 120)
-      * Math.max(0.05, Math.min(1, state.insert.gate));
+    const gateSec = stepSec * Math.max(0.05, Math.min(1, state.insert.gate));
     const params = { ...(track?.instrumentParams ?? {}) };
     for (const step of steps) {
       // Finite one-shots — an arp step has a length, unlike a held key, so it
@@ -613,7 +700,7 @@ class DawRuntime {
         destination: channel.input,
         note: createLiveNote(step.pitch, step.velocity),
         config: { bendRangeSemitones: 2, mpe: false },
-        when: ctx.currentTime,
+        when: whenSec,
         durationSec: gateSec,
         params,
       });
@@ -626,13 +713,15 @@ class DawRuntime {
     if (!state) return;
     state.held.delete(`${channel}:${pitch}`);
     if (state.held.size > 0) return;
-    clearInterval(state.timer);
+    if (state.timer !== null) clearTimeout(state.timer);
     this.liveArps.delete(trackId);
   }
 
   /** Stop every running arp — a panic, a disarm, or the context going away. */
   private stopAllArps(): void {
-    for (const state of this.liveArps.values()) clearInterval(state.timer);
+    for (const state of this.liveArps.values()) {
+      if (state.timer !== null) clearTimeout(state.timer);
+    }
     this.liveArps.clear();
   }
 

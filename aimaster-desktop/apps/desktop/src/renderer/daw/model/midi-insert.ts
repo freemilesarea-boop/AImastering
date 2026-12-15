@@ -383,6 +383,75 @@ export function stepSeconds(insert: ArpeggiatorInsert, tempoBpm: number): number
   return (60 / Math.max(1, tempoBpm)) * rate;
 }
 
+/** What a live arp owes, and where its grid stands afterwards. */
+export interface ArpStepsDue {
+  /** Absolute audio times, in order, for the steps to schedule now. */
+  times: number[];
+  /** Where the grid continues from — carried back into the arp's state. */
+  nextSec: number;
+  /** True when the grid was abandoned and restarted from `nowSec`. */
+  resynced: boolean;
+  /** Grid points whose moment had already gone, and which were not sounded. */
+  skipped: number;
+}
+
+/**
+ * Which steps a live arp owes between now and one step ahead.
+ *
+ * SEPARATE FROM THE RUNTIME BECAUSE THIS IS THE PART THAT WAS WRONG.  The arp
+ * used to run on a `setInterval` whose period was the musical step, playing
+ * each note at whatever `currentTime` was when the callback arrived.  The
+ * timer is on the main thread, so under a UI frame or a GC a 125 ms step
+ * arrived anywhere from 29 to 200 ms after the one before it — which is a
+ * tempo that speeds up and slows down, said in milliseconds.
+ *
+ * The grid is arithmetic, not a timer: times come from adding step lengths,
+ * and a poll that arrives late still returns the times the steps were always
+ * going to land on.  Being testable without an `AudioContext` is the point —
+ * every claim here is about numbers.
+ *
+ * The horizon is ONE step.  Anything handed back here is committed to the
+ * audio graph and sounds even if the key comes up first, so the horizon is
+ * also the longest tail a release can leave behind.
+ *
+ * @param nextSec   where the grid stands, on the audio clock
+ * @param nowSec    the audio clock, read once by the caller
+ * @param stepSec   one step at the CURRENT rate and tempo, re-read each poll
+ * @param resyncSec how far behind the grid may fall before it restarts
+ */
+export function arpStepsDue(
+  nextSec: number, nowSec: number, stepSec: number, resyncSec: number,
+): ArpStepsDue {
+  const step = Math.max(1e-6, stepSec);
+
+  // A suspended tab or a sleeping laptop stops the poll while the audio clock
+  // keeps counting, so the grid can come back minutes behind.  Walking it
+  // forward a step at a time from there sounds every missed step at once.
+  const resynced = nextSec < nowSec - resyncSec;
+  let cursor = resynced ? nowSec : nextSec;
+
+  // A grid point more than a step in the past is a step whose moment has gone.
+  // Sounding it now is not late, it is wrong: four of them arrive together as
+  // one chord where there should have been four notes.  Skip to the next point
+  // that is still reachable, which keeps the grid's PHASE — the run picks up
+  // where it would have been, rather than restarting under the fingers.
+  let skipped = 0;
+  if (!resynced && cursor < nowSec - step) {
+    skipped = Math.ceil((nowSec - step - cursor) / step);
+    cursor += skipped * step;
+  }
+
+  const times: number[] = [];
+  const horizon = nowSec + step;
+  // At most two: the cursor starts no earlier than one step behind `nowSec`,
+  // and the horizon is one step ahead of it.
+  while (cursor < horizon && times.length < 2) {
+    times.push(cursor);
+    cursor += step;
+  }
+  return { times, nextSec: cursor, resynced, skipped };
+}
+
 // ── Reading a chain back ────────────────────────────────────────────────────
 
 export function describeInsert(insert: MidiInsert): string {
